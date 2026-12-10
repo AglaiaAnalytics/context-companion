@@ -5,6 +5,9 @@ A standalone, single-user, mobile-first, read-only PWA for browsing a private Gi
 - **Zero backend / zero build step:** Pure static HTML, CSS, and vanilla JS.
 - **Zero external dependencies:** No CDNs, no analytics, no third-party scripts.
 - **Strict read-only scope:** Performs only `GET` requests to `https://api.github.com`.
+- **High-Level Focus Cards:** One-tap selection profiles (**System Overview**, **Database & State**, **Services & Workflows**, **Plan a New Feature**) tuned for mobile architectural questions.
+- **High-Level Outline vs. Full Code:** Summarizes Python modules to imports, models, route decorators, signatures, and docstrings (~85% smaller) while keeping YAML registries and SQL schemas in full, or switches to raw full code anytime.
+- **Collapsible Custom File Explorer:** Expand **Customize Files** when you want path search, directory tree checkboxes, presets, or read-only file previews.
 
 ## 1. Create a Read-Only Fine-Grained PAT
 

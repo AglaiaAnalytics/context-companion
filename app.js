@@ -37,14 +37,14 @@
   ]);
 
   const PROMPT_TEMPLATES = {
-    coupling:
-      'Review the end-to-end architecture across these modules. Identify tight coupling, boundary violations between ingestion/interpretation/state/decisions/UI, duplicated logic, and implicit assumptions. Recommend the highest-leverage structural improvements.',
-    'cross-cutting':
-      'Given this system structure, design the cleanest way to introduce a new cross-cutting capability (e.g., provenance tracking, validation, or audit logging) without breaking existing module boundaries. Which files should own what, and where are the integration risks?',
+    database:
+      'Review how data storage, schemas, models, and operational state are structured across this repository. Identify risks around data integrity, migrations, source-of-truth boundaries (source facts vs. derived state), concurrency/scaling, and recommend concrete high-level improvements.',
+    overview:
+      'Review the end-to-end architecture across this repository (tree, registries, schemas, and module interfaces). Identify layer boundary leaks, tight coupling, domain-agnostic core vs. hardcoded demo assumptions, and recommend the top 3 highest-leverage structural improvements.',
+    feature:
+      'I am considering a new capability or improvement: [describe your idea here]. Based on the repository structure, registries, and module interfaces, where should it live, what schema/data-flow changes would be needed, and what architectural trade-offs or risks should I watch for?',
     bottleneck:
-      'Analyze this codebase for unnecessary complexity, redundant abstractions, state-synchronization risks, and operational bottlenecks. What can be simplified or consolidated while keeping deterministic calculations safe and testable?',
-    'data-flow':
-      'Trace how data enters the system, gets standardized/validated, updates operational state, and drives downstream decisions or UI outputs. Point out any schema mismatches, missing invariants, or places where derived interpretations risk being confused with source facts.',
+      'Analyze this architecture for unnecessary complexity, duplication, and operational bottlenecks. What can be simplified or consolidated while keeping calculations deterministic and maintainable?',
   };
 
   const state = {
@@ -67,7 +67,11 @@
     selectedOnly: false,
     includeTree: true,
     treeMode: 'full',
+    detailMode: 'outline',
+    activeFocus: 'overview',
     activePreset: '',
+    explorerExpanded: false,
+    lastTemplateText: '',
     isBusy: false,
     modalFilePath: '',
     lastBuiltPrompt: '',
@@ -90,6 +94,14 @@
     btnReset: document.getElementById('btn-reset'),
     explorerWorkspace: document.getElementById('explorer-workspace'),
     truncatedWarning: document.getElementById('truncated-warning'),
+    focusSummaryPill: document.getElementById('focus-summary-pill'),
+    focusGrid: document.getElementById('focus-grid'),
+    detailModeOutline: document.getElementById('detail-mode-outline'),
+    detailModeFull: document.getElementById('detail-mode-full'),
+    detailModeHint: document.getElementById('detail-mode-hint'),
+    btnToggleExplorer: document.getElementById('btn-toggle-explorer'),
+    explorerToggleLabel: document.getElementById('explorer-toggle-label'),
+    explorerBody: document.getElementById('explorer-body'),
     repoFileCount: document.getElementById('repo-file-count'),
     presetBar: document.getElementById('preset-bar'),
     btnExpandAll: document.getElementById('btn-expand-all'),
@@ -112,6 +124,7 @@
     contextBar: document.getElementById('context-bar'),
     sizeWarning: document.getElementById('size-warning'),
     statFiles: document.getElementById('stat-files'),
+    statModePill: document.getElementById('stat-mode-pill'),
     statTreePill: document.getElementById('stat-tree-pill'),
     statKb: document.getElementById('stat-kb'),
     statTokens: document.getElementById('stat-tokens'),
@@ -527,8 +540,398 @@
       .map((file) => file.path);
   }
 
+  function isNonCoreNoise(path) {
+    return (
+      isInIgnoredDir(path) ||
+      isTestPath(path) ||
+      /(^|\/)(archive|archives|backup|backups|verification_reports|snapshots?)\//i.test(path)
+    );
+  }
+
+  function extractPythonOutline(text) {
+    if (!text) return { text: '', outlined: false };
+    const lines = text.split(/\r?\n/);
+    if (lines.length <= 60 || text.length <= 2048) {
+      return { text, outlined: false };
+    }
+
+    const out = [];
+    let i = 0;
+    let decoratorBuffer = [];
+    let currentClassIndent = -1;
+    let classFieldCount = 0;
+
+    function readTripleDocstring(startIdx, maxKeepLines) {
+      const firstTrim = lines[startIdx].trim();
+      const quote = firstTrim.startsWith('"""') ? '"""' : firstTrim.startsWith("'''") ? "'''" : '';
+      if (!quote) return null;
+
+      const block = [];
+      const afterOpen = firstTrim.slice(3);
+      if (afterOpen.includes(quote)) {
+        block.push(lines[startIdx]);
+        return { lines: block, nextIdx: startIdx + 1 };
+      }
+
+      block.push(lines[startIdx]);
+      let j = startIdx + 1;
+      while (j < lines.length && j - startIdx < 40) {
+        if (block.length < maxKeepLines) {
+          block.push(lines[j]);
+        }
+        if (lines[j].includes(quote)) {
+          if (block.length >= maxKeepLines && lines[j].trim() !== quote) {
+            block.push(`    ${quote}`);
+          }
+          return { lines: block, nextIdx: j + 1 };
+        }
+        j += 1;
+      }
+      return { lines: block, nextIdx: j };
+    }
+
+    // Preserve module-level docstring at top of file
+    while (i < lines.length && (lines[i].trim() === '' || lines[i].trim().startsWith('#'))) {
+      i += 1;
+    }
+    if (i < lines.length && (lines[i].trim().startsWith('"""') || lines[i].trim().startsWith("'''"))) {
+      const doc = readTripleDocstring(i, 8);
+      if (doc) {
+        out.push(...doc.lines);
+        i = doc.nextIdx;
+      }
+    } else {
+      i = 0;
+    }
+
+    while (i < lines.length) {
+      const rawLine = lines[i];
+      const trimmed = rawLine.trim();
+      const indent = rawLine.length - rawLine.trimStart().length;
+
+      if (trimmed === '' || trimmed.startsWith('#')) {
+        i += 1;
+        continue;
+      }
+
+      if (currentClassIndent >= 0 && indent <= currentClassIndent && !trimmed.startsWith('@')) {
+        currentClassIndent = -1;
+        classFieldCount = 0;
+      }
+
+      // Top-level imports (including multi-line parenthesized blocks)
+      if (indent === 0 && /^(import |from )/.test(trimmed)) {
+        decoratorBuffer = [];
+        out.push(rawLine);
+        if (trimmed.includes('(') && !trimmed.includes(')')) {
+          let j = i + 1;
+          while (j < lines.length && j - i < 12) {
+            out.push(lines[j]);
+            if (lines[j].includes(')')) {
+              j += 1;
+              break;
+            }
+            j += 1;
+          }
+          i = j;
+          continue;
+        }
+        i += 1;
+        continue;
+      }
+
+      // Decorators at module or class-member indentation
+      if (indent <= 4 && trimmed.startsWith('@')) {
+        let decLines = [rawLine];
+        if (trimmed.includes('(') && !trimmed.includes(')')) {
+          let j = i + 1;
+          while (j < lines.length && j - i < 4) {
+            decLines.push(lines[j]);
+            if (lines[j].includes(')')) {
+              j += 1;
+              break;
+            }
+            j += 1;
+          }
+          i = j;
+        } else {
+          i += 1;
+        }
+        decoratorBuffer.push(...decLines);
+        continue;
+      }
+
+      // Class definitions
+      if (indent <= 4 && /^class\s+[A-Za-z_][A-Za-z0-9_]*/.test(trimmed)) {
+        if (out.length > 0) out.push('');
+        out.push(...decoratorBuffer);
+        decoratorBuffer = [];
+        out.push(rawLine);
+        currentClassIndent = indent;
+        classFieldCount = 0;
+        i += 1;
+        if (i < lines.length && (lines[i].trim().startsWith('"""') || lines[i].trim().startsWith("'''"))) {
+          const doc = readTripleDocstring(i, 3);
+          if (doc) {
+            out.push(...doc.lines);
+            i = doc.nextIdx;
+          }
+        }
+        continue;
+      }
+
+      // Typed class fields (Pydantic BaseModel, dataclasses, TypedDict, SQLModel)
+      if (
+        currentClassIndent >= 0 &&
+        indent > currentClassIndent &&
+        indent <= currentClassIndent + 4 &&
+        /^[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=]/.test(trimmed) &&
+        !trimmed.startsWith('return ')
+      ) {
+        if (classFieldCount < 30) {
+          out.push(rawLine.length > 120 ? `${rawLine.slice(0, 117)}...` : rawLine);
+          classFieldCount += 1;
+        }
+        i += 1;
+        continue;
+      }
+
+      // Function / method definitions (including multi-line signatures)
+      if (indent <= 4 && /^(async\s+)?def\s+[A-Za-z_][A-Za-z0-9_]*/.test(trimmed)) {
+        if (indent === 0 && out.length > 0) out.push('');
+        out.push(...decoratorBuffer);
+        decoratorBuffer = [];
+        out.push(rawLine);
+
+        let j = i + 1;
+        if (!trimmed.endsWith(':')) {
+          while (j < lines.length && j - i < 8) {
+            out.push(lines[j]);
+            if (lines[j].trim().endsWith(':')) {
+              j += 1;
+              break;
+            }
+            j += 1;
+          }
+        }
+
+        if (j < lines.length && (lines[j].trim().startsWith('"""') || lines[j].trim().startsWith("'''"))) {
+          const doc = readTripleDocstring(j, 2);
+          if (doc) {
+            out.push(...doc.lines);
+            j = doc.nextIdx;
+          }
+        }
+        i = j;
+        continue;
+      }
+
+      // Top-level ALL_CAPS constants
+      if (indent === 0 && /^[A-Z][A-Z0-9_]{2,}\s*[:=]/.test(trimmed)) {
+        decoratorBuffer = [];
+        out.push(rawLine.length > 120 ? `${rawLine.slice(0, 117)}...` : rawLine);
+        i += 1;
+        continue;
+      }
+
+      decoratorBuffer = [];
+      i += 1;
+    }
+
+    if (out.length < 3) {
+      return { text, outlined: false };
+    }
+    return { text: out.join('\n'), outlined: true };
+  }
+
+  function extractMarkdownOutline(text) {
+    if (!text || text.length <= 6000) {
+      return { text, outlined: false };
+    }
+    const lines = text.split(/\r?\n/);
+    const out = [];
+    let bodyCountAfterHeading = 0;
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/^#{1,3}\s+/.test(trimmed)) {
+        if (out.length > 0) out.push('');
+        out.push(line);
+        bodyCountAfterHeading = 0;
+      } else if (trimmed && bodyCountAfterHeading < 2 && out.length > 0) {
+        out.push(line.length > 160 ? `${line.slice(0, 157)}...` : line);
+        bodyCountAfterHeading += 1;
+      }
+    }
+
+    if (out.length < 3) {
+      return { text, outlined: false };
+    }
+    return { text: out.join('\n'), outlined: true };
+  }
+
+  function formatFileForPrompt(file, rawText) {
+    if (state.detailMode !== 'outline') {
+      return { text: rawText, outlined: false };
+    }
+    if (/\.py$/i.test(file.path)) {
+      return extractPythonOutline(rawText);
+    }
+    if (/\.md$/i.test(file.path)) {
+      return extractMarkdownOutline(rawText);
+    }
+    return { text: rawText, outlined: false };
+  }
+
+  function updateFocusCardsUI() {
+    if (!dom.focusGrid) return;
+    const cards = dom.focusGrid.querySelectorAll('.focus-card');
+    cards.forEach((card) => {
+      card.classList.toggle('focus-card-active', card.dataset.focus === state.activeFocus);
+    });
+  }
+
+  function updateDetailModeUI() {
+    const isOutline = state.detailMode === 'outline';
+    dom.detailModeOutline.classList.toggle('active', isOutline);
+    dom.detailModeFull.classList.toggle('active', !isOutline);
+    dom.detailModeHint.textContent = isOutline
+      ? 'Python files summarized to imports, models, routes & signatures (~85% smaller). YAML & SQL stay full.'
+      : 'Full raw content of every selected file will be copied.';
+  }
+
+  function setDetailMode(mode) {
+    if (mode !== 'outline' && mode !== 'full') return;
+    state.detailMode = mode;
+    updateDetailModeUI();
+    updateContextStats();
+  }
+
+  function setExplorerExpanded(expanded) {
+    state.explorerExpanded = expanded;
+    dom.explorerBody.classList.toggle('hidden', !expanded);
+    dom.btnToggleExplorer.setAttribute('aria-expanded', String(expanded));
+    dom.explorerToggleLabel.textContent = expanded ? 'Hide Files ▴' : 'Customize Files ▾';
+    if (expanded) {
+      renderExplorer();
+    }
+  }
+
+  function maybeApplyFocusTemplate(templateKey) {
+    const templateText = PROMPT_TEMPLATES[templateKey];
+    if (!templateText) return;
+    const current = dom.inputQuestion.value.trim();
+    if (!current || current === state.lastTemplateText) {
+      dom.inputQuestion.value = templateText;
+      state.lastTemplateText = templateText;
+    }
+  }
+
+  function applyFocus(focusKey, options = {}) {
+    const silent = Boolean(options.silent);
+    const profiles = {
+      overview: {
+        matcher: (file) =>
+          !file.isBinary &&
+          !isNonCoreNoise(file.path) &&
+          /\.(py|ya?ml|sql)$/i.test(file.path),
+        detailMode: 'outline',
+        templateKey: 'overview',
+      },
+      database: {
+        matcher: (file) =>
+          !file.isBinary &&
+          !isNonCoreNoise(file.path) &&
+          (/\.sql$/i.test(file.path) ||
+            (/\.(py|ya?ml)$/i.test(file.path) &&
+              /(db|database|sqlite|schema|model|store|storage|state|repo|repository|memory|migrat|persist|ledger|event)/i.test(
+                file.path
+              ))),
+        fallbackMatcher: (file) =>
+          !file.isBinary && !isNonCoreNoise(file.path) && /\.(ya?ml|sql)$/i.test(file.path),
+        detailMode: 'full',
+        templateKey: 'database',
+      },
+      workflows: {
+        matcher: (file) =>
+          !file.isBinary &&
+          !isNonCoreNoise(file.path) &&
+          (/\.ya?ml$/i.test(file.path) ||
+            (/\.py$/i.test(file.path) &&
+              /(service|workflow|decision|router|route|api|endpoint|handler|pipeline|engine|orchestrat|ingest|interpret|main|app)/i.test(
+                file.path
+              ))),
+        fallbackMatcher: (file) =>
+          !file.isBinary && !isNonCoreNoise(file.path) && /\.(py|ya?ml)$/i.test(file.path),
+        detailMode: 'outline',
+        templateKey: 'overview',
+      },
+      feature: {
+        matcher: (file) =>
+          !file.isBinary &&
+          !isNonCoreNoise(file.path) &&
+          /\.(py|ya?ml|sql)$/i.test(file.path),
+        detailMode: 'outline',
+        templateKey: 'feature',
+      },
+    };
+
+    const profile = profiles[focusKey];
+    if (!profile) return;
+
+    state.activeFocus = focusKey;
+    state.activePreset = '';
+    state.selectedPaths.clear();
+
+    let rawBytes = 0;
+    for (const file of state.files) {
+      if (profile.matcher(file)) {
+        state.selectedPaths.add(file.path);
+        rawBytes += file.size;
+      }
+    }
+
+    if (state.selectedPaths.size === 0 && profile.fallbackMatcher) {
+      for (const file of state.files) {
+        if (profile.fallbackMatcher(file)) {
+          state.selectedPaths.add(file.path);
+          rawBytes += file.size;
+        }
+      }
+    }
+
+    state.includeTree = true;
+    state.treeMode = 'full';
+    dom.toggleIncludeTree.checked = true;
+    dom.treeModeFull.disabled = false;
+    dom.treeModeFiltered.disabled = false;
+    dom.treeModeFull.classList.add('active');
+    dom.treeModeFiltered.classList.remove('active');
+
+    let chosenDetailMode = profile.detailMode;
+    if (chosenDetailMode === 'full' && rawBytes > 160 * 1024) {
+      chosenDetailMode = 'outline';
+    }
+    state.detailMode = chosenDetailMode;
+
+    maybeApplyFocusTemplate(profile.templateKey);
+    updateFocusCardsUI();
+    updateDetailModeUI();
+    updatePresetChipsUI();
+    if (state.explorerExpanded) {
+      renderExplorer();
+    }
+    updateContextStats();
+
+    if (!silent) {
+      showToast(`Focus ready: ${state.selectedPaths.size} files (${chosenDetailMode}).`);
+    }
+  }
+
   function applyPreset(presetName) {
     state.activePreset = presetName;
+    state.activeFocus = '';
+    updateFocusCardsUI();
 
     if (presetName === 'clear') {
       state.selectedPaths.clear();
@@ -577,19 +980,35 @@
 
   /* -------------------- Context Size Estimator & Prompt Builder -------------------- */
 
+  function estimateFileContributionBytes(file) {
+    const cached = state.blobCache.get(file.sha);
+    if (cached && !cached.skippedReason) {
+      if (state.detailMode === 'outline') {
+        return formatFileForPrompt(file, cached.text).text.length;
+      }
+      return cached.byteLength || cached.text.length;
+    }
+
+    if (state.detailMode === 'outline') {
+      if (/\.py$/i.test(file.path)) {
+        if (file.size <= 2048) return file.size;
+        return Math.min(file.size, Math.max(280, Math.round(file.size * 0.16)));
+      }
+      if (/\.md$/i.test(file.path) && file.size > 6000) {
+        return Math.min(file.size, 2500);
+      }
+    }
+    return file.size;
+  }
+
   function computeEstimatedMetrics() {
     const selectedFiles = getSelectedFilesSorted();
     let fileBytes = 0;
     let fileHeaderChars = 0;
 
     for (const file of selectedFiles) {
-      const cached = state.blobCache.get(file.sha);
-      if (cached && !cached.skippedReason) {
-        fileBytes += cached.byteLength || cached.text.length;
-      } else {
-        fileBytes += file.size;
-      }
-      fileHeaderChars += `=== FILE: ${file.path} ===\n\n\n`.length;
+      fileBytes += estimateFileContributionBytes(file);
+      fileHeaderChars += `=== FILE (OUTLINE): ${file.path} ===\n\n\n`.length;
     }
 
     let treeChars = 0;
@@ -622,7 +1041,11 @@
 
   function updateContextStats() {
     const metrics = computeEstimatedMetrics();
+    const modeLabel = state.detailMode === 'outline' ? 'Outline' : 'Full';
+
     dom.statFiles.textContent = `${metrics.fileCount} file${metrics.fileCount === 1 ? '' : 's'}`;
+    dom.statModePill.textContent = modeLabel;
+    dom.focusSummaryPill.textContent = `${metrics.fileCount} file${metrics.fileCount === 1 ? '' : 's'} · ${modeLabel}`;
     dom.statTreePill.classList.toggle('hidden', !state.includeTree);
     dom.statKb.textContent = `${(metrics.totalBytes / 1024).toFixed(1)} KB`;
     dom.statTokens.textContent = formatTokensCompact(metrics.estTokens);
@@ -636,11 +1059,11 @@
     dom.sizeWarning.classList.remove('hidden', 'size-warning-amber', 'size-warning-high');
     if (metrics.estTokens >= WARN_TOKENS_HIGH || metrics.totalBytes >= WARN_BYTES_HIGH) {
       dom.sizeWarning.textContent =
-        'Very large selection (~120k+ tokens). Consider narrowing files or switching Repo Tree to Filtered.';
+        'Very large selection (~120k+ tokens). Try High-Level Outline mode or a narrower Focus card.';
       dom.sizeWarning.classList.add('size-warning-high');
     } else if (metrics.estTokens >= WARN_TOKENS_AMBER || metrics.totalBytes >= WARN_BYTES_AMBER) {
       dom.sizeWarning.textContent =
-        'Large context (~30k+ tokens). May feel sluggish when pasting on mobile.';
+        'Large context (~30k+ tokens). May feel slower when pasting on mobile.';
       dom.sizeWarning.classList.add('size-warning-amber');
     } else {
       dom.sizeWarning.classList.add('hidden');
@@ -706,26 +1129,43 @@
   }
 
   function assemblePrompt(fetchedResults) {
-    const sections = [];
+    const fileSections = [];
     let skippedCount = 0;
+    let outlinedCount = 0;
+
+    for (const item of fetchedResults) {
+      const { file, blob, error } = item;
+      if (error) {
+        skippedCount += 1;
+        fileSections.push(`=== FILE: ${file.path} ===\n[Skipped: ${error}]`);
+      } else if (blob && blob.skippedReason) {
+        skippedCount += 1;
+        fileSections.push(`=== FILE: ${file.path} ===\n[Skipped: ${blob.skippedReason}]`);
+      } else {
+        const rawText = blob ? blob.text : '';
+        const formatted = formatFileForPrompt(file, rawText);
+        if (formatted.outlined) {
+          outlinedCount += 1;
+          fileSections.push(`=== FILE (OUTLINE): ${file.path} ===\n${formatted.text}`);
+        } else {
+          fileSections.push(`=== FILE: ${file.path} ===\n${formatted.text}`);
+        }
+      }
+    }
+
+    const sections = [];
+    if (outlinedCount > 0) {
+      sections.push(
+        '[Context Mode: High-Level Outline — Python modules are summarized to imports, data models, route decorators, class/function signatures, and docstrings; YAML/SQL files are shown in full.]'
+      );
+    }
 
     if (state.includeTree) {
       const treePaths = getTreePathsForPrompt();
       sections.push(`=== REPOSITORY TREE ===\n${buildAsciiTree(treePaths)}`);
     }
 
-    for (const item of fetchedResults) {
-      const { file, blob, error } = item;
-      if (error) {
-        skippedCount += 1;
-        sections.push(`=== FILE: ${file.path} ===\n[Skipped: ${error}]`);
-      } else if (blob && blob.skippedReason) {
-        skippedCount += 1;
-        sections.push(`=== FILE: ${file.path} ===\n[Skipped: ${blob.skippedReason}]`);
-      } else {
-        sections.push(`=== FILE: ${file.path} ===\n${blob ? blob.text : ''}`);
-      }
-    }
+    sections.push(...fileSections);
 
     const question = dom.inputQuestion.value.trim();
     if (question) {
@@ -905,6 +1345,8 @@
         state.selectedPaths.delete(file.path);
       }
       state.activePreset = '';
+      state.activeFocus = '';
+      updateFocusCardsUI();
       updatePresetChipsUI();
       if (state.selectedOnly && !checkbox.checked) {
         renderExplorer();
@@ -1012,6 +1454,8 @@
         }
       }
       state.activePreset = '';
+      state.activeFocus = '';
+      updateFocusCardsUI();
       updatePresetChipsUI();
       renderExplorer();
       updateContextStats();
@@ -1109,6 +1553,11 @@
 
   function renderExplorer() {
     dom.fileTree.replaceChildren();
+
+    if (!state.explorerExpanded) {
+      dom.visibleBulkBar.classList.add('hidden');
+      return;
+    }
 
     if (!state.treeRoot || state.files.length === 0) {
       const empty = document.createElement('div');
@@ -1284,8 +1733,16 @@
       dom.contextBar.classList.remove('hidden');
 
       setConnectionPanelExpanded(false);
-      renderExplorer();
-      updateContextStats();
+      if (state.selectedPaths.size === 0) {
+        applyFocus('overview', { silent: true });
+      } else {
+        updateFocusCardsUI();
+        updateDetailModeUI();
+        if (state.explorerExpanded) {
+          renderExplorer();
+        }
+        updateContextStats();
+      }
       showToast(`Loaded ${formatNumber(result.files.length)} files from ${owner}/${repo}.`);
     } catch (err) {
       showConnectionError(err instanceof Error ? err.message : 'Failed to connect.');
@@ -1310,7 +1767,11 @@
     state.blobCache.clear();
     state.searchQuery = '';
     state.selectedOnly = false;
+    state.detailMode = 'outline';
+    state.activeFocus = 'overview';
     state.activePreset = '';
+    state.explorerExpanded = false;
+    state.lastTemplateText = '';
     state.modalFilePath = '';
     state.lastBuiltPrompt = '';
 
@@ -1333,6 +1794,9 @@
     dom.truncatedWarning.classList.add('hidden');
     dom.fileTree.replaceChildren();
     showConnectionError('');
+    setExplorerExpanded(false);
+    updateFocusCardsUI();
+    updateDetailModeUI();
     updatePresetChipsUI();
     setConnectionPanelExpanded(true);
     closeModal('file-modal');
@@ -1378,6 +1842,22 @@
 
     dom.btnReset.addEventListener('click', () => {
       resetAllCredentialsAndState();
+    });
+
+    dom.focusGrid.addEventListener('click', (event) => {
+      const card = event.target.closest('button[data-focus]');
+      if (!card) return;
+      applyFocus(card.dataset.focus);
+    });
+
+    [dom.detailModeOutline, dom.detailModeFull].forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setDetailMode(btn.dataset.detailMode);
+      });
+    });
+
+    dom.btnToggleExplorer.addEventListener('click', () => {
+      setExplorerExpanded(!state.explorerExpanded);
     });
 
     dom.presetBar.addEventListener('click', (event) => {
@@ -1433,6 +1913,8 @@
         }
       }
       state.activePreset = '';
+      state.activeFocus = '';
+      updateFocusCardsUI();
       updatePresetChipsUI();
       renderExplorer();
       updateContextStats();
@@ -1444,6 +1926,8 @@
         state.selectedPaths.delete(f.path);
       }
       state.activePreset = '';
+      state.activeFocus = '';
+      updateFocusCardsUI();
       updatePresetChipsUI();
       renderExplorer();
       updateContextStats();
@@ -1473,16 +1957,21 @@
       const text = PROMPT_TEMPLATES[btn.dataset.template];
       if (!text) return;
       dom.inputQuestion.value = text;
+      state.lastTemplateText = text;
       updateContextStats();
       showToast('Template applied.');
     });
 
     dom.btnClearQuestion.addEventListener('click', () => {
       dom.inputQuestion.value = '';
+      state.lastTemplateText = '';
       updateContextStats();
     });
 
     dom.inputQuestion.addEventListener('input', () => {
+      if (dom.inputQuestion.value.trim() !== state.lastTemplateText) {
+        state.lastTemplateText = '';
+      }
       updateContextStats();
     });
 
@@ -1502,6 +1991,8 @@
         state.selectedPaths.add(state.modalFilePath);
       }
       state.activePreset = '';
+      state.activeFocus = '';
+      updateFocusCardsUI();
       updatePresetChipsUI();
       updateModalSelectButton();
       renderExplorer();

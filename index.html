@@ -128,99 +128,66 @@
       </form>
     </section>
 
-    <section id="explorer-workspace" class="workspace hidden" aria-label="Repository Explorer">
+    <section id="explorer-workspace" class="workspace hidden" aria-label="Architecture Context Workspace">
       <div id="truncated-warning" class="alert alert-warn hidden" role="status">
         GitHub returned a truncated tree because this repository is very large. Some deep paths may be omitted.
       </div>
 
-      <section class="card" aria-labelledby="presets-heading">
+      <section class="card" aria-labelledby="focus-heading">
         <div class="card-header">
-          <h2 id="presets-heading" class="card-title">Quick-Select Presets</h2>
-          <span id="repo-file-count" class="label-muted">0 files</span>
-        </div>
-        <div id="preset-bar" class="chip-scroll" role="group" aria-label="File selection presets">
-          <button type="button" class="chip chip-preset" data-preset="full-backbone">Full Backbone</button>
-          <button type="button" class="chip chip-preset" data-preset="yaml-registries">All YAML Registries</button>
-          <button type="button" class="chip chip-preset" data-preset="python-modules">All Python Modules</button>
-          <button type="button" class="chip chip-preset" data-preset="sqlite-schemas">SQLite Schemas</button>
-          <button type="button" class="chip chip-clear" data-preset="clear">Clear Selection</button>
-        </div>
-      </section>
-
-      <section class="card" aria-labelledby="explorer-heading">
-        <div class="card-header">
-          <h2 id="explorer-heading" class="card-title">Architecture Explorer</h2>
-          <div class="tree-actions-inline">
-            <button id="btn-expand-all" type="button" class="btn btn-ghost btn-xs">Expand</button>
-            <button id="btn-collapse-all" type="button" class="btn btn-ghost btn-xs">Collapse</button>
-          </div>
+          <h2 id="focus-heading" class="card-title">High-Level Focus</h2>
+          <span id="focus-summary-pill" class="pill pill-accent">0 files · Outline</span>
         </div>
 
-        <div class="search-wrap">
-          <input
-            id="input-search"
-            type="search"
-            placeholder="Filter files by path (e.g. services, .yaml, schema)..."
-            autocomplete="off"
-            autocapitalize="none"
-            autocorrect="off"
-            spellcheck="false"
-            aria-label="Filter files by path"
-          >
-          <button id="btn-clear-search" type="button" class="btn btn-ghost btn-sm hidden" aria-label="Clear search">
-            Clear
+        <div id="focus-grid" class="focus-grid" role="group" aria-label="High-level focus presets">
+          <button type="button" class="focus-card focus-card-active" data-focus="overview">
+            <span class="focus-card-title">System Overview</span>
+            <span class="focus-card-desc">Full tree + YAML + Python outlines</span>
+          </button>
+          <button type="button" class="focus-card" data-focus="database">
+            <span class="focus-card-title">Database &amp; State</span>
+            <span class="focus-card-desc">Schemas, models, SQL &amp; storage</span>
+          </button>
+          <button type="button" class="focus-card" data-focus="workflows">
+            <span class="focus-card-title">Services &amp; Workflows</span>
+            <span class="focus-card-desc">Registries, API routes &amp; core logic</span>
+          </button>
+          <button type="button" class="focus-card" data-focus="feature">
+            <span class="focus-card-title">Plan a New Feature</span>
+            <span class="focus-card-desc">Lightweight map for designing changes</span>
           </button>
         </div>
 
-        <div class="explorer-toolbar">
-          <button id="btn-selected-only" type="button" class="chip" aria-pressed="false">
-            Selected Only
-          </button>
-
-          <div class="tree-toggle-group">
-            <label class="switch-label" for="toggle-include-tree">
-              <input id="toggle-include-tree" type="checkbox" checked>
-              <span>Include Repo Tree</span>
-            </label>
-
-            <div id="tree-mode-control" class="segmented" role="group" aria-label="Repository tree scope">
-              <button id="tree-mode-full" type="button" class="seg-btn active" data-tree-mode="full">Full</button>
-              <button id="tree-mode-filtered" type="button" class="seg-btn" data-tree-mode="filtered">Filtered</button>
-            </div>
+        <div class="detail-row">
+          <span class="detail-label">Context Depth</span>
+          <div id="detail-mode-control" class="segmented" role="group" aria-label="Context depth mode">
+            <button id="detail-mode-outline" type="button" class="seg-btn active" data-detail-mode="outline">High-Level Outline</button>
+            <button id="detail-mode-full" type="button" class="seg-btn" data-detail-mode="full">Full Code</button>
           </div>
         </div>
-
-        <p id="tree-scope-hint" class="tree-scope-hint"></p>
-
-        <div id="visible-bulk-bar" class="visible-bulk-bar hidden">
-          <span id="visible-match-count" class="label-muted">0 matches</span>
-          <div class="visible-bulk-actions">
-            <button id="btn-select-visible" type="button" class="btn btn-ghost btn-xs">Select Visible</button>
-            <button id="btn-deselect-visible" type="button" class="btn btn-ghost btn-xs">Deselect Visible</button>
-          </div>
-        </div>
-
-        <div id="file-tree" class="file-tree" role="tree" aria-label="Repository files"></div>
+        <p id="detail-mode-hint" class="detail-hint">
+          Python files summarized to imports, models, routes &amp; signatures (~85% smaller). YAML &amp; SQL stay full.
+        </p>
       </section>
 
       <section class="card" aria-labelledby="prompt-heading">
         <div class="card-header">
-          <h2 id="prompt-heading" class="card-title">Architecture Question</h2>
+          <h2 id="prompt-heading" class="card-title">Your Question</h2>
           <button id="btn-clear-question" type="button" class="btn btn-ghost btn-xs">Clear</button>
         </div>
 
         <div id="template-bar" class="chip-scroll" role="group" aria-label="Architecture question templates">
-          <button type="button" class="chip chip-template" data-template="coupling">
-            End-to-End Architecture &amp; Coupling Review
+          <button type="button" class="chip chip-template" data-template="database">
+            Database &amp; State Strategy
           </button>
-          <button type="button" class="chip chip-template" data-template="cross-cutting">
-            Adding a Cross-Cutting Capability
+          <button type="button" class="chip chip-template" data-template="overview">
+            Full Architecture Review
+          </button>
+          <button type="button" class="chip chip-template" data-template="feature">
+            Plan a New Feature
           </button>
           <button type="button" class="chip chip-template" data-template="bottleneck">
-            Simplification &amp; Bottleneck Analysis
-          </button>
-          <button type="button" class="chip chip-template" data-template="data-flow">
-            Data Flow &amp; State Boundaries
+            Simplification &amp; Bottlenecks
           </button>
         </div>
 
@@ -233,6 +200,84 @@
           ></textarea>
         </div>
       </section>
+
+      <section class="card" aria-labelledby="explorer-heading">
+        <button
+          id="btn-toggle-explorer"
+          type="button"
+          class="explorer-collapse-btn"
+          aria-expanded="false"
+          aria-controls="explorer-body"
+        >
+          <span class="explorer-collapse-title">
+            <span id="explorer-heading" class="card-title">Custom File Explorer</span>
+            <span id="repo-file-count" class="label-muted">0 files</span>
+          </span>
+          <span id="explorer-toggle-label" class="explorer-toggle-label">Customize Files ▾</span>
+        </button>
+
+        <div id="explorer-body" class="explorer-body hidden">
+          <div id="preset-bar" class="chip-scroll" role="group" aria-label="File selection presets">
+            <button type="button" class="chip chip-preset" data-preset="full-backbone">Full Backbone</button>
+            <button type="button" class="chip chip-preset" data-preset="yaml-registries">All YAML Registries</button>
+            <button type="button" class="chip chip-preset" data-preset="python-modules">All Python Modules</button>
+            <button type="button" class="chip chip-preset" data-preset="sqlite-schemas">SQLite Schemas</button>
+            <button type="button" class="chip chip-clear" data-preset="clear">Clear Selection</button>
+          </div>
+
+          <div class="search-wrap">
+            <input
+              id="input-search"
+              type="search"
+              placeholder="Filter files by path (e.g. services, .yaml, schema)..."
+              autocomplete="off"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              aria-label="Filter files by path"
+            >
+            <button id="btn-clear-search" type="button" class="btn btn-ghost btn-sm hidden" aria-label="Clear search">
+              Clear
+            </button>
+          </div>
+
+          <div class="explorer-toolbar">
+            <div class="explorer-toolbar-left">
+              <button id="btn-selected-only" type="button" class="chip" aria-pressed="false">
+                Selected Only
+              </button>
+              <div class="tree-actions-inline">
+                <button id="btn-expand-all" type="button" class="btn btn-ghost btn-xs">Expand</button>
+                <button id="btn-collapse-all" type="button" class="btn btn-ghost btn-xs">Collapse</button>
+              </div>
+            </div>
+
+            <div class="tree-toggle-group">
+              <label class="switch-label" for="toggle-include-tree">
+                <input id="toggle-include-tree" type="checkbox" checked>
+                <span>Include Repo Tree</span>
+              </label>
+
+              <div id="tree-mode-control" class="segmented" role="group" aria-label="Repository tree scope">
+                <button id="tree-mode-full" type="button" class="seg-btn active" data-tree-mode="full">Full</button>
+                <button id="tree-mode-filtered" type="button" class="seg-btn" data-tree-mode="filtered">Filtered</button>
+              </div>
+            </div>
+          </div>
+
+          <p id="tree-scope-hint" class="tree-scope-hint"></p>
+
+          <div id="visible-bulk-bar" class="visible-bulk-bar hidden">
+            <span id="visible-match-count" class="label-muted">0 matches</span>
+            <div class="visible-bulk-actions">
+              <button id="btn-select-visible" type="button" class="btn btn-ghost btn-xs">Select Visible</button>
+              <button id="btn-deselect-visible" type="button" class="btn btn-ghost btn-xs">Deselect Visible</button>
+            </div>
+          </div>
+
+          <div id="file-tree" class="file-tree" role="tree" aria-label="Repository files"></div>
+        </div>
+      </section>
     </section>
   </main>
 
@@ -242,6 +287,7 @@
       <div class="context-stats-row">
         <div class="context-stats">
           <strong id="stat-files">0 files</strong>
+          <span id="stat-mode-pill" class="pill pill-outline">Outline</span>
           <span id="stat-tree-pill" class="pill pill-accent">+ Tree</span>
           <span id="stat-kb" class="stat-muted">0.0 KB</span>
           <span id="stat-tokens" class="stat-muted">~0 tokens</span>
