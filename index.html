@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none';">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Context">
+  <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
+  <title>Context Companion</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <img src="icon.svg" alt="" class="brand-icon" width="28" height="28">
+        <div class="brand-text">
+          <h1 class="app-title">Context Companion</h1>
+          <p id="connection-badge" class="connection-badge">Not connected</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-refresh" type="button" class="btn btn-icon hidden" aria-label="Refresh repository tree" title="Refresh tree">
+          ↻
+        </button>
+        <button id="btn-toggle-settings" type="button" class="btn btn-secondary btn-sm" aria-expanded="true" aria-controls="connection-panel">
+          Connect
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <section id="connection-panel" class="card" aria-labelledby="connect-heading">
+      <div class="card-header">
+        <h2 id="connect-heading" class="card-title">GitHub Connection</h2>
+        <span class="pill pill-safe">Read-Only GET</span>
+      </div>
+
+      <p class="security-note">
+        Uses a repository-scoped Fine-Grained PAT with <strong>Contents: Read-only</strong>.
+        Stored strictly in this device's <code>localStorage</code> and sent only to <code>api.github.com</code>.
+      </p>
+
+      <form id="connect-form" class="connect-form" novalidate>
+        <div class="field-row">
+          <div class="field">
+            <label for="input-owner">Owner / Org</label>
+            <input
+              id="input-owner"
+              name="owner"
+              type="text"
+              placeholder="e.g. your-username"
+              autocomplete="off"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              required
+            >
+          </div>
+          <div class="field">
+            <label for="input-repo">Repository</label>
+            <input
+              id="input-repo"
+              name="repo"
+              type="text"
+              placeholder="e.g. your-private-repo"
+              autocomplete="off"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              required
+            >
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="input-branch">Branch <span class="label-muted">(optional)</span></label>
+          <input
+            id="input-branch"
+            name="branch"
+            type="text"
+            placeholder="Default branch (auto)"
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+          >
+        </div>
+
+        <div class="field">
+          <label for="input-token">Fine-Grained PAT</label>
+          <div class="token-input-wrap">
+            <input
+              id="input-token"
+              name="token"
+              type="password"
+              placeholder="github_pat_..."
+              autocomplete="off"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              required
+            >
+            <button id="btn-toggle-token" type="button" class="btn btn-ghost btn-sm" aria-label="Show token">
+              Show
+            </button>
+          </div>
+        </div>
+
+        <div id="connection-error" class="alert alert-error hidden" role="alert"></div>
+
+        <div class="form-actions">
+          <button id="btn-connect" type="submit" class="btn btn-primary">
+            Connect &amp; Load Tree
+          </button>
+          <button id="btn-reset" type="button" class="btn btn-danger-outline">
+            Clear Credentials / Reset
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section id="explorer-workspace" class="workspace hidden" aria-label="Repository Explorer">
+      <div id="truncated-warning" class="alert alert-warn hidden" role="status">
+        GitHub returned a truncated tree because this repository is very large. Some deep paths may be omitted.
+      </div>
+
+      <section class="card" aria-labelledby="presets-heading">
+        <div class="card-header">
+          <h2 id="presets-heading" class="card-title">Quick-Select Presets</h2>
+          <span id="repo-file-count" class="label-muted">0 files</span>
+        </div>
+        <div id="preset-bar" class="chip-scroll" role="group" aria-label="File selection presets">
+          <button type="button" class="chip chip-preset" data-preset="full-backbone">Full Backbone</button>
+          <button type="button" class="chip chip-preset" data-preset="yaml-registries">All YAML Registries</button>
+          <button type="button" class="chip chip-preset" data-preset="python-modules">All Python Modules</button>
+          <button type="button" class="chip chip-preset" data-preset="sqlite-schemas">SQLite Schemas</button>
+          <button type="button" class="chip chip-clear" data-preset="clear">Clear Selection</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="explorer-heading">
+        <div class="card-header">
+          <h2 id="explorer-heading" class="card-title">Architecture Explorer</h2>
+          <div class="tree-actions-inline">
+            <button id="btn-expand-all" type="button" class="btn btn-ghost btn-xs">Expand</button>
+            <button id="btn-collapse-all" type="button" class="btn btn-ghost btn-xs">Collapse</button>
+          </div>
+        </div>
+
+        <div class="search-wrap">
+          <input
+            id="input-search"
+            type="search"
+            placeholder="Filter files by path (e.g. services, .yaml, schema)..."
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            aria-label="Filter files by path"
+          >
+          <button id="btn-clear-search" type="button" class="btn btn-ghost btn-sm hidden" aria-label="Clear search">
+            Clear
+          </button>
+        </div>
+
+        <div class="explorer-toolbar">
+          <button id="btn-selected-only" type="button" class="chip" aria-pressed="false">
+            Selected Only
+          </button>
+
+          <div class="tree-toggle-group">
+            <label class="switch-label" for="toggle-include-tree">
+              <input id="toggle-include-tree" type="checkbox" checked>
+              <span>Include Repo Tree</span>
+            </label>
+
+            <div id="tree-mode-control" class="segmented" role="group" aria-label="Repository tree scope">
+              <button id="tree-mode-full" type="button" class="seg-btn active" data-tree-mode="full">Full</button>
+              <button id="tree-mode-filtered" type="button" class="seg-btn" data-tree-mode="filtered">Filtered</button>
+            </div>
+          </div>
+        </div>
+
+        <p id="tree-scope-hint" class="tree-scope-hint"></p>
+
+        <div id="visible-bulk-bar" class="visible-bulk-bar hidden">
+          <span id="visible-match-count" class="label-muted">0 matches</span>
+          <div class="visible-bulk-actions">
+            <button id="btn-select-visible" type="button" class="btn btn-ghost btn-xs">Select Visible</button>
+            <button id="btn-deselect-visible" type="button" class="btn btn-ghost btn-xs">Deselect Visible</button>
+          </div>
+        </div>
+
+        <div id="file-tree" class="file-tree" role="tree" aria-label="Repository files"></div>
+      </section>
+
+      <section class="card" aria-labelledby="prompt-heading">
+        <div class="card-header">
+          <h2 id="prompt-heading" class="card-title">Architecture Question</h2>
+          <button id="btn-clear-question" type="button" class="btn btn-ghost btn-xs">Clear</button>
+        </div>
+
+        <div id="template-bar" class="chip-scroll" role="group" aria-label="Architecture question templates">
+          <button type="button" class="chip chip-template" data-template="coupling">
+            End-to-End Architecture &amp; Coupling Review
+          </button>
+          <button type="button" class="chip chip-template" data-template="cross-cutting">
+            Adding a Cross-Cutting Capability
+          </button>
+          <button type="button" class="chip chip-template" data-template="bottleneck">
+            Simplification &amp; Bottleneck Analysis
+          </button>
+          <button type="button" class="chip chip-template" data-template="data-flow">
+            Data Flow &amp; State Boundaries
+          </button>
+        </div>
+
+        <div class="field">
+          <label for="input-question" class="sr-only">Your architecture question</label>
+          <textarea
+            id="input-question"
+            rows="4"
+            placeholder="Tap a template above or type your architectural question to paste into Gemini..."
+          ></textarea>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer id="context-bar" class="context-bar hidden" aria-label="Context summary and copy actions">
+    <div class="context-bar-inner">
+      <div id="size-warning" class="size-warning hidden" role="status"></div>
+      <div class="context-stats-row">
+        <div class="context-stats">
+          <strong id="stat-files">0 files</strong>
+          <span id="stat-tree-pill" class="pill pill-accent">+ Tree</span>
+          <span id="stat-kb" class="stat-muted">0.0 KB</span>
+          <span id="stat-tokens" class="stat-muted">~0 tokens</span>
+          <span id="stat-chars" class="stat-muted">(0 chars)</span>
+        </div>
+      </div>
+      <div class="context-actions">
+        <button id="btn-preview-prompt" type="button" class="btn btn-secondary">
+          Preview
+        </button>
+        <button id="btn-copy-context" type="button" class="btn btn-primary btn-copy">
+          Copy Context &amp; Question
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <div id="file-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="file-modal-path">
+    <div class="modal-backdrop" data-close-modal="file-modal"></div>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="file-modal-path" class="modal-title"></h3>
+          <p id="file-modal-meta" class="modal-meta"></p>
+        </div>
+        <div class="modal-header-actions">
+          <button id="btn-modal-toggle-select" type="button" class="btn btn-secondary btn-sm">Select</button>
+          <button id="btn-close-file-modal" type="button" class="btn btn-ghost btn-sm" data-close-modal="file-modal" aria-label="Close file preview">
+            Close
+          </button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <pre id="file-modal-content" class="code-preview"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div id="copy-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="copy-modal-title">
+    <div class="modal-backdrop" data-close-modal="copy-modal"></div>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="copy-modal-title" class="modal-title">Prompt Ready</h3>
+          <p id="copy-modal-meta" class="modal-meta"></p>
+        </div>
+        <button id="btn-close-copy-modal" type="button" class="btn btn-ghost btn-sm" data-close-modal="copy-modal" aria-label="Close prompt preview">
+          Close
+        </button>
+      </div>
+      <div class="modal-body copy-modal-body">
+        <div id="copy-modal-notice" class="alert alert-warn hidden"></div>
+        <button id="btn-copy-modal-now" type="button" class="btn btn-primary btn-full">
+          Tap to Copy to Clipboard
+        </button>
+        <label for="copy-modal-textarea" class="sr-only">Formatted prompt output</label>
+        <textarea id="copy-modal-textarea" class="prompt-preview-textarea" readonly></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
