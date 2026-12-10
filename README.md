@@ -1,13 +1,11 @@
 # Context Companion
 
-A standalone, single-user, mobile-first, read-only PWA for browsing a private GitHub repository on iPhone and copying structured architectural context + questions to your clipboard.
+A standalone, single-user, mobile-first, read-only PWA for capturing a high-level architectural overview of a private GitHub repository on iPhone and copying structured context + questions to your clipboard.
 
 - **Zero backend / zero build step:** Pure static HTML, CSS, and vanilla JS.
 - **Zero external dependencies:** No CDNs, no analytics, no third-party scripts.
 - **Strict read-only scope:** Performs only `GET` requests to `https://api.github.com`.
-- **High-Level Focus Cards:** One-tap selection profiles (**System Overview**, **Database & State**, **Services & Workflows**, **Plan a New Feature**) tuned for mobile architectural questions.
-- **High-Level Outline vs. Full Code:** Summarizes Python modules to imports, models, route decorators, signatures, and docstrings (~85% smaller) while keeping YAML registries and SQL schemas in full, or switches to raw full code anytime.
-- **Collapsible Custom File Explorer:** Expand **Customize Files** when you want path search, directory tree checkboxes, presets, or read-only file previews.
+- **System Overview + High-Level Outline:** Automatically includes the non-ignored repository tree, full YAML/SQL schemas, and compact Python structural outlines (imports, data models, route decorators, class/function signatures, and docstrings).
 
 ## 1. Create a Read-Only Fine-Grained PAT
 
@@ -19,7 +17,7 @@ A standalone, single-user, mobile-first, read-only PWA for browsing a private Gi
 
 ## 2. Host via GitHub Pages
 
-Push this folder to its own dedicated GitHub repository (public or private, depending on your GitHub plan for Pages):
+Push this folder to its own dedicated GitHub repository:
 
 ```bash
 cd /path/to/aglaia-context-companion
@@ -48,7 +46,7 @@ Then in that companion repository on GitHub:
 ## 4. Security Architecture
 
 - **No hardcoded secrets or targets:** Repository owner, name, branch, and PAT are entered at runtime and stored only in your browser's `localStorage`.
-- **Content Security Policy:** `index.html` enforces `default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://api.github.com`.
+- **Content Security Policy:** `index.html` enforces `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src https://api.github.com`.
 - **No Service Worker caching:** Private repository contents are kept strictly in memory for the active session and never persisted to Cache Storage.
-- **XSS-safe DOM rendering:** All repository paths and file contents are inserted via `textContent` and safe DOM APIs (never `innerHTML`).
+- **XSS-safe DOM rendering:** All repository data is handled via `textContent` / `.value` and safe DOM APIs (never `innerHTML`).
 - **One-tap reset:** Tap **Clear Credentials / Reset** in Settings at any time to wipe `localStorage` and clear all in-memory file data.

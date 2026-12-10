@@ -37,10 +37,10 @@
   ]);
 
   const PROMPT_TEMPLATES = {
-    database:
-      'Review how data storage, schemas, models, and operational state are structured across this repository. Identify risks around data integrity, migrations, source-of-truth boundaries (source facts vs. derived state), concurrency/scaling, and recommend concrete high-level improvements.',
     overview:
       'Review the end-to-end architecture across this repository (tree, registries, schemas, and module interfaces). Identify layer boundary leaks, tight coupling, domain-agnostic core vs. hardcoded demo assumptions, and recommend the top 3 highest-leverage structural improvements.',
+    database:
+      'Review how data storage, schemas, models, and operational state are structured across this repository. Identify risks around data integrity, migrations, source-of-truth boundaries (source facts vs. derived state), concurrency/scaling, and recommend concrete high-level improvements.',
     feature:
       'I am considering a new capability or improvement: [describe your idea here]. Based on the repository structure, registries, and module interfaces, where should it live, what schema/data-flow changes would be needed, and what architectural trade-offs or risks should I watch for?',
     bottleneck:
@@ -58,22 +58,10 @@
     commitSha: '',
     truncated: false,
     files: [],
-    fileByPath: new Map(),
-    treeRoot: null,
-    expandedDirs: new Set(),
-    selectedPaths: new Set(),
+    overviewFiles: [],
     blobCache: new Map(),
-    searchQuery: '',
-    selectedOnly: false,
     includeTree: true,
-    treeMode: 'full',
-    detailMode: 'outline',
-    activeFocus: 'overview',
-    activePreset: '',
-    explorerExpanded: false,
-    lastTemplateText: '',
     isBusy: false,
-    modalFilePath: '',
     lastBuiltPrompt: '',
     toastTimer: null,
   };
@@ -94,48 +82,21 @@
     btnReset: document.getElementById('btn-reset'),
     explorerWorkspace: document.getElementById('explorer-workspace'),
     truncatedWarning: document.getElementById('truncated-warning'),
-    focusSummaryPill: document.getElementById('focus-summary-pill'),
-    focusGrid: document.getElementById('focus-grid'),
-    detailModeOutline: document.getElementById('detail-mode-outline'),
-    detailModeFull: document.getElementById('detail-mode-full'),
-    detailModeHint: document.getElementById('detail-mode-hint'),
-    btnToggleExplorer: document.getElementById('btn-toggle-explorer'),
-    explorerToggleLabel: document.getElementById('explorer-toggle-label'),
-    explorerBody: document.getElementById('explorer-body'),
-    repoFileCount: document.getElementById('repo-file-count'),
-    presetBar: document.getElementById('preset-bar'),
-    btnExpandAll: document.getElementById('btn-expand-all'),
-    btnCollapseAll: document.getElementById('btn-collapse-all'),
-    inputSearch: document.getElementById('input-search'),
-    btnClearSearch: document.getElementById('btn-clear-search'),
-    btnSelectedOnly: document.getElementById('btn-selected-only'),
+    overviewSummaryPill: document.getElementById('overview-summary-pill'),
     toggleIncludeTree: document.getElementById('toggle-include-tree'),
-    treeModeFull: document.getElementById('tree-mode-full'),
-    treeModeFiltered: document.getElementById('tree-mode-filtered'),
     treeScopeHint: document.getElementById('tree-scope-hint'),
-    visibleBulkBar: document.getElementById('visible-bulk-bar'),
-    visibleMatchCount: document.getElementById('visible-match-count'),
-    btnSelectVisible: document.getElementById('btn-select-visible'),
-    btnDeselectVisible: document.getElementById('btn-deselect-visible'),
-    fileTree: document.getElementById('file-tree'),
     templateBar: document.getElementById('template-bar'),
     inputQuestion: document.getElementById('input-question'),
     btnClearQuestion: document.getElementById('btn-clear-question'),
     contextBar: document.getElementById('context-bar'),
     sizeWarning: document.getElementById('size-warning'),
     statFiles: document.getElementById('stat-files'),
-    statModePill: document.getElementById('stat-mode-pill'),
     statTreePill: document.getElementById('stat-tree-pill'),
     statKb: document.getElementById('stat-kb'),
     statTokens: document.getElementById('stat-tokens'),
     statChars: document.getElementById('stat-chars'),
     btnPreviewPrompt: document.getElementById('btn-preview-prompt'),
     btnCopyContext: document.getElementById('btn-copy-context'),
-    fileModal: document.getElementById('file-modal'),
-    fileModalPath: document.getElementById('file-modal-path'),
-    fileModalMeta: document.getElementById('file-modal-meta'),
-    btnModalToggleSelect: document.getElementById('btn-modal-toggle-select'),
-    fileModalContent: document.getElementById('file-modal-content'),
     copyModal: document.getElementById('copy-modal'),
     copyModalMeta: document.getElementById('copy-modal-meta'),
     copyModalNotice: document.getElementById('copy-modal-notice'),
@@ -200,6 +161,14 @@
     return (
       /(^|\/)(tests?|__tests__|spec|specs)\//i.test(path) ||
       /(^|\/)(test_[^/]+|[^/]+_test|[^/]+\.test|[^/]+\.spec)\.[^.]+$/i.test(path)
+    );
+  }
+
+  function isNonCoreNoise(path) {
+    return (
+      isInIgnoredDir(path) ||
+      isTestPath(path) ||
+      /(^|\/)(archive|archives|backup|backups|verification_reports|snapshots?)\//i.test(path)
     );
   }
 
@@ -356,20 +325,13 @@
     const rawItems = Array.isArray(treeData.tree) ? treeData.tree : [];
     const files = rawItems
       .filter((item) => item && item.type === 'blob' && typeof item.path === 'string')
-      .map((item) => {
-        const parts = item.path.split('/');
-        const name = parts[parts.length - 1] || item.path;
-        const dir = parts.length > 1 ? parts.slice(0, -1).join('/') : '';
-        return {
-          path: item.path,
-          name,
-          dir,
-          sha: item.sha,
-          size: typeof item.size === 'number' ? item.size : 0,
-          isBinary: isBinaryExtension(item.path),
-          isIgnored: isInIgnoredDir(item.path),
-        };
-      })
+      .map((item) => ({
+        path: item.path,
+        sha: item.sha,
+        size: typeof item.size === 'number' ? item.size : 0,
+        isBinary: isBinaryExtension(item.path),
+        isIgnored: isInIgnoredDir(item.path),
+      }))
       .sort((a, b) => a.path.localeCompare(b.path));
 
     return {
@@ -433,44 +395,17 @@
     return result;
   }
 
-  /* -------------------- Tree Construction & Presets -------------------- */
+  /* -------------------- Tree & Outline Extraction -------------------- */
 
-  function buildTreeHierarchy(files) {
-    const root = {
-      name: '',
-      path: '',
-      dirs: new Map(),
-      files: [],
-      allFilePaths: [],
-    };
-
-    for (const file of files) {
-      root.allFilePaths.push(file.path);
-      const parts = file.path.split('/');
-      let node = root;
-      for (let i = 0; i < parts.length - 1; i += 1) {
-        const dirName = parts[i];
-        const dirPath = node.path ? `${node.path}/${dirName}` : dirName;
-        if (!node.dirs.has(dirName)) {
-          node.dirs.set(dirName, {
-            name: dirName,
-            path: dirPath,
-            dirs: new Map(),
-            files: [],
-            allFilePaths: [],
-          });
-        }
-        node = node.dirs.get(dirName);
-        node.allFilePaths.push(file.path);
-      }
-      node.files.push(file);
-    }
-
-    return root;
-  }
-
-  function sortDirNodes(dirsMap) {
-    return Array.from(dirsMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  function selectSystemOverviewFiles(files) {
+    return files
+      .filter(
+        (file) =>
+          !file.isBinary &&
+          !isNonCoreNoise(file.path) &&
+          /\.(py|ya?ml|sql)$/i.test(file.path)
+      )
+      .sort((a, b) => a.path.localeCompare(b.path));
   }
 
   function buildAsciiTree(filePaths) {
@@ -516,38 +451,6 @@
     return lines.join('\n');
   }
 
-  function getFilteredFiles() {
-    const q = state.searchQuery.trim().toLowerCase();
-    return state.files.filter((file) => {
-      if (state.selectedOnly && !state.selectedPaths.has(file.path)) {
-        return false;
-      }
-      if (q && !file.path.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
-  }
-
-  function getTreePathsForPrompt() {
-    if (state.treeMode === 'filtered') {
-      return getFilteredFiles()
-        .filter((file) => !file.isIgnored)
-        .map((file) => file.path);
-    }
-    return state.files
-      .filter((file) => !file.isIgnored)
-      .map((file) => file.path);
-  }
-
-  function isNonCoreNoise(path) {
-    return (
-      isInIgnoredDir(path) ||
-      isTestPath(path) ||
-      /(^|\/)(archive|archives|backup|backups|verification_reports|snapshots?)\//i.test(path)
-    );
-  }
-
   function extractPythonOutline(text) {
     if (!text) return { text: '', outlined: false };
     const lines = text.split(/\r?\n/);
@@ -590,7 +493,6 @@
       return { lines: block, nextIdx: j };
     }
 
-    // Preserve module-level docstring at top of file
     while (i < lines.length && (lines[i].trim() === '' || lines[i].trim().startsWith('#'))) {
       i += 1;
     }
@@ -619,7 +521,6 @@
         classFieldCount = 0;
       }
 
-      // Top-level imports (including multi-line parenthesized blocks)
       if (indent === 0 && /^(import |from )/.test(trimmed)) {
         decoratorBuffer = [];
         out.push(rawLine);
@@ -640,9 +541,8 @@
         continue;
       }
 
-      // Decorators at module or class-member indentation
       if (indent <= 4 && trimmed.startsWith('@')) {
-        let decLines = [rawLine];
+        const decLines = [rawLine];
         if (trimmed.includes('(') && !trimmed.includes(')')) {
           let j = i + 1;
           while (j < lines.length && j - i < 4) {
@@ -661,7 +561,6 @@
         continue;
       }
 
-      // Class definitions
       if (indent <= 4 && /^class\s+[A-Za-z_][A-Za-z0-9_]*/.test(trimmed)) {
         if (out.length > 0) out.push('');
         out.push(...decoratorBuffer);
@@ -680,7 +579,6 @@
         continue;
       }
 
-      // Typed class fields (Pydantic BaseModel, dataclasses, TypedDict, SQLModel)
       if (
         currentClassIndent >= 0 &&
         indent > currentClassIndent &&
@@ -696,7 +594,6 @@
         continue;
       }
 
-      // Function / method definitions (including multi-line signatures)
       if (indent <= 4 && /^(async\s+)?def\s+[A-Za-z_][A-Za-z0-9_]*/.test(trimmed)) {
         if (indent === 0 && out.length > 0) out.push('');
         out.push(...decoratorBuffer);
@@ -726,7 +623,6 @@
         continue;
       }
 
-      // Top-level ALL_CAPS constants
       if (indent === 0 && /^[A-Z][A-Z0-9_]{2,}\s*[:=]/.test(trimmed)) {
         decoratorBuffer = [];
         out.push(rawLine.length > 120 ? `${rawLine.slice(0, 117)}...` : rawLine);
@@ -771,9 +667,6 @@
   }
 
   function formatFileForPrompt(file, rawText) {
-    if (state.detailMode !== 'outline') {
-      return { text: rawText, outlined: false };
-    }
     if (/\.py$/i.test(file.path)) {
       return extractPythonOutline(rawText);
     }
@@ -783,199 +676,10 @@
     return { text: rawText, outlined: false };
   }
 
-  function updateFocusCardsUI() {
-    if (!dom.focusGrid) return;
-    const cards = dom.focusGrid.querySelectorAll('.focus-card');
-    cards.forEach((card) => {
-      card.classList.toggle('focus-card-active', card.dataset.focus === state.activeFocus);
-    });
-  }
-
-  function updateDetailModeUI() {
-    const isOutline = state.detailMode === 'outline';
-    dom.detailModeOutline.classList.toggle('active', isOutline);
-    dom.detailModeFull.classList.toggle('active', !isOutline);
-    dom.detailModeHint.textContent = isOutline
-      ? 'Python files summarized to imports, models, routes & signatures (~85% smaller). YAML & SQL stay full.'
-      : 'Full raw content of every selected file will be copied.';
-  }
-
-  function setDetailMode(mode) {
-    if (mode !== 'outline' && mode !== 'full') return;
-    state.detailMode = mode;
-    updateDetailModeUI();
-    updateContextStats();
-  }
-
-  function setExplorerExpanded(expanded) {
-    state.explorerExpanded = expanded;
-    dom.explorerBody.classList.toggle('hidden', !expanded);
-    dom.btnToggleExplorer.setAttribute('aria-expanded', String(expanded));
-    dom.explorerToggleLabel.textContent = expanded ? 'Hide Files ▴' : 'Customize Files ▾';
-    if (expanded) {
-      renderExplorer();
-    }
-  }
-
-  function maybeApplyFocusTemplate(templateKey) {
-    const templateText = PROMPT_TEMPLATES[templateKey];
-    if (!templateText) return;
-    const current = dom.inputQuestion.value.trim();
-    if (!current || current === state.lastTemplateText) {
-      dom.inputQuestion.value = templateText;
-      state.lastTemplateText = templateText;
-    }
-  }
-
-  function applyFocus(focusKey, options = {}) {
-    const silent = Boolean(options.silent);
-    const profiles = {
-      overview: {
-        matcher: (file) =>
-          !file.isBinary &&
-          !isNonCoreNoise(file.path) &&
-          /\.(py|ya?ml|sql)$/i.test(file.path),
-        detailMode: 'outline',
-        templateKey: 'overview',
-      },
-      database: {
-        matcher: (file) =>
-          !file.isBinary &&
-          !isNonCoreNoise(file.path) &&
-          (/\.sql$/i.test(file.path) ||
-            (/\.(py|ya?ml)$/i.test(file.path) &&
-              /(db|database|sqlite|schema|model|store|storage|state|repo|repository|memory|migrat|persist|ledger|event)/i.test(
-                file.path
-              ))),
-        fallbackMatcher: (file) =>
-          !file.isBinary && !isNonCoreNoise(file.path) && /\.(ya?ml|sql)$/i.test(file.path),
-        detailMode: 'full',
-        templateKey: 'database',
-      },
-      workflows: {
-        matcher: (file) =>
-          !file.isBinary &&
-          !isNonCoreNoise(file.path) &&
-          (/\.ya?ml$/i.test(file.path) ||
-            (/\.py$/i.test(file.path) &&
-              /(service|workflow|decision|router|route|api|endpoint|handler|pipeline|engine|orchestrat|ingest|interpret|main|app)/i.test(
-                file.path
-              ))),
-        fallbackMatcher: (file) =>
-          !file.isBinary && !isNonCoreNoise(file.path) && /\.(py|ya?ml)$/i.test(file.path),
-        detailMode: 'outline',
-        templateKey: 'overview',
-      },
-      feature: {
-        matcher: (file) =>
-          !file.isBinary &&
-          !isNonCoreNoise(file.path) &&
-          /\.(py|ya?ml|sql)$/i.test(file.path),
-        detailMode: 'outline',
-        templateKey: 'feature',
-      },
-    };
-
-    const profile = profiles[focusKey];
-    if (!profile) return;
-
-    state.activeFocus = focusKey;
-    state.activePreset = '';
-    state.selectedPaths.clear();
-
-    let rawBytes = 0;
-    for (const file of state.files) {
-      if (profile.matcher(file)) {
-        state.selectedPaths.add(file.path);
-        rawBytes += file.size;
-      }
-    }
-
-    if (state.selectedPaths.size === 0 && profile.fallbackMatcher) {
-      for (const file of state.files) {
-        if (profile.fallbackMatcher(file)) {
-          state.selectedPaths.add(file.path);
-          rawBytes += file.size;
-        }
-      }
-    }
-
-    state.includeTree = true;
-    state.treeMode = 'full';
-    dom.toggleIncludeTree.checked = true;
-    dom.treeModeFull.disabled = false;
-    dom.treeModeFiltered.disabled = false;
-    dom.treeModeFull.classList.add('active');
-    dom.treeModeFiltered.classList.remove('active');
-
-    let chosenDetailMode = profile.detailMode;
-    if (chosenDetailMode === 'full' && rawBytes > 160 * 1024) {
-      chosenDetailMode = 'outline';
-    }
-    state.detailMode = chosenDetailMode;
-
-    maybeApplyFocusTemplate(profile.templateKey);
-    updateFocusCardsUI();
-    updateDetailModeUI();
-    updatePresetChipsUI();
-    if (state.explorerExpanded) {
-      renderExplorer();
-    }
-    updateContextStats();
-
-    if (!silent) {
-      showToast(`Focus ready: ${state.selectedPaths.size} files (${chosenDetailMode}).`);
-    }
-  }
-
-  function applyPreset(presetName) {
-    state.activePreset = presetName;
-    state.activeFocus = '';
-    updateFocusCardsUI();
-
-    if (presetName === 'clear') {
-      state.selectedPaths.clear();
-      updatePresetChipsUI();
-      renderExplorer();
-      updateContextStats();
-      showToast('Selection cleared.');
-      return;
-    }
-
-    const matchers = {
-      'full-backbone': (file) =>
-        !file.isBinary &&
-        !file.isIgnored &&
-        !isTestPath(file.path) &&
-        /\.(py|ya?ml|sql)$/i.test(file.path),
-      'yaml-registries': (file) =>
-        !file.isBinary && !file.isIgnored && /\.ya?ml$/i.test(file.path),
-      'python-modules': (file) =>
-        !file.isBinary && !file.isIgnored && /\.py$/i.test(file.path),
-      'sqlite-schemas': (file) =>
-        !file.isBinary &&
-        !file.isIgnored &&
-        !isTestPath(file.path) &&
-        (/\.sql$/i.test(file.path) ||
-          (/\.py$/i.test(file.path) && /(^|\/|_)schema/i.test(file.path))),
-    };
-
-    const matcher = matchers[presetName];
-    if (!matcher) return;
-
-    state.selectedPaths.clear();
-    let count = 0;
-    for (const file of state.files) {
-      if (matcher(file)) {
-        state.selectedPaths.add(file.path);
-        count += 1;
-      }
-    }
-
-    updatePresetChipsUI();
-    renderExplorer();
-    updateContextStats();
-    showToast(`Selected ${count} file${count === 1 ? '' : 's'}.`);
+  function getTreePathsForPrompt() {
+    return state.files
+      .filter((file) => !file.isIgnored)
+      .map((file) => file.path);
   }
 
   /* -------------------- Context Size Estimator & Prompt Builder -------------------- */
@@ -983,30 +687,24 @@
   function estimateFileContributionBytes(file) {
     const cached = state.blobCache.get(file.sha);
     if (cached && !cached.skippedReason) {
-      if (state.detailMode === 'outline') {
-        return formatFileForPrompt(file, cached.text).text.length;
-      }
-      return cached.byteLength || cached.text.length;
+      return formatFileForPrompt(file, cached.text).text.length;
     }
-
-    if (state.detailMode === 'outline') {
-      if (/\.py$/i.test(file.path)) {
-        if (file.size <= 2048) return file.size;
-        return Math.min(file.size, Math.max(280, Math.round(file.size * 0.16)));
-      }
-      if (/\.md$/i.test(file.path) && file.size > 6000) {
-        return Math.min(file.size, 2500);
-      }
+    if (/\.py$/i.test(file.path)) {
+      if (file.size <= 2048) return file.size;
+      return Math.min(file.size, Math.max(280, Math.round(file.size * 0.16)));
+    }
+    if (/\.md$/i.test(file.path) && file.size > 6000) {
+      return Math.min(file.size, 2500);
     }
     return file.size;
   }
 
   function computeEstimatedMetrics() {
-    const selectedFiles = getSelectedFilesSorted();
+    const files = state.overviewFiles;
     let fileBytes = 0;
     let fileHeaderChars = 0;
 
-    for (const file of selectedFiles) {
+    for (const file of files) {
       fileBytes += estimateFileContributionBytes(file);
       fileHeaderChars += `=== FILE (OUTLINE): ${file.path} ===\n\n\n`.length;
     }
@@ -1031,7 +729,7 @@
     const estTokens = Math.ceil(totalChars / 4);
 
     return {
-      fileCount: selectedFiles.length,
+      fileCount: files.length,
       treePathCount,
       totalBytes,
       totalChars,
@@ -1041,11 +739,13 @@
 
   function updateContextStats() {
     const metrics = computeEstimatedMetrics();
-    const modeLabel = state.detailMode === 'outline' ? 'Outline' : 'Full';
+
+    dom.overviewSummaryPill.textContent = `${metrics.fileCount} file${metrics.fileCount === 1 ? '' : 's'} · Outline`;
+    dom.treeScopeHint.textContent = state.includeTree
+      ? `${formatNumber(metrics.treePathCount)} paths included`
+      : 'Excluded from prompt';
 
     dom.statFiles.textContent = `${metrics.fileCount} file${metrics.fileCount === 1 ? '' : 's'}`;
-    dom.statModePill.textContent = modeLabel;
-    dom.focusSummaryPill.textContent = `${metrics.fileCount} file${metrics.fileCount === 1 ? '' : 's'} · ${modeLabel}`;
     dom.statTreePill.classList.toggle('hidden', !state.includeTree);
     dom.statKb.textContent = `${(metrics.totalBytes / 1024).toFixed(1)} KB`;
     dom.statTokens.textContent = formatTokensCompact(metrics.estTokens);
@@ -1059,40 +759,19 @@
     dom.sizeWarning.classList.remove('hidden', 'size-warning-amber', 'size-warning-high');
     if (metrics.estTokens >= WARN_TOKENS_HIGH || metrics.totalBytes >= WARN_BYTES_HIGH) {
       dom.sizeWarning.textContent =
-        'Very large selection (~120k+ tokens). Try High-Level Outline mode or a narrower Focus card.';
+        'Very large context (~120k+ tokens). You can still copy it, or uncheck Repository Tree to trim size.';
       dom.sizeWarning.classList.add('size-warning-high');
     } else if (metrics.estTokens >= WARN_TOKENS_AMBER || metrics.totalBytes >= WARN_BYTES_AMBER) {
       dom.sizeWarning.textContent =
-        'Large context (~30k+ tokens). May feel slower when pasting on mobile.';
+        'Moderate-large context (~30k+ tokens). Works well with Gemini.';
       dom.sizeWarning.classList.add('size-warning-amber');
     } else {
       dom.sizeWarning.classList.add('hidden');
       dom.sizeWarning.textContent = '';
     }
-
-    updateTreeScopeHint(metrics.treePathCount);
   }
 
-  function updateTreeScopeHint(treePathCount) {
-    if (!state.includeTree) {
-      dom.treeScopeHint.textContent = 'Repository tree excluded from copied prompt.';
-      return;
-    }
-    const label = state.treeMode === 'filtered' ? 'Filtered tree' : 'Full non-ignored tree';
-    dom.treeScopeHint.textContent = `${label}: ${formatNumber(treePathCount)} paths will be included.`;
-  }
-
-  function getSelectedFilesSorted() {
-    const selected = [];
-    for (const path of state.selectedPaths) {
-      const file = state.fileByPath.get(path);
-      if (file) selected.push(file);
-    }
-    selected.sort((a, b) => a.path.localeCompare(b.path));
-    return selected;
-  }
-
-  async function fetchSelectedFilesWithConcurrency(files, onProgress) {
+  async function fetchFilesWithConcurrency(files, onProgress) {
     const results = new Array(files.length);
     let nextIndex = 0;
     let completed = 0;
@@ -1177,11 +856,11 @@
   }
 
   async function buildPromptPayload(progressLabelPrefix) {
-    const selectedFiles = getSelectedFilesSorted();
+    const files = state.overviewFiles;
     let fetchedResults = [];
 
-    if (selectedFiles.length > 0) {
-      fetchedResults = await fetchSelectedFilesWithConcurrency(selectedFiles, (done, total) => {
+    if (files.length > 0) {
+      fetchedResults = await fetchFilesWithConcurrency(files, (done, total) => {
         dom.btnCopyContext.textContent = `${progressLabelPrefix} (${done}/${total})...`;
       });
     }
@@ -1191,7 +870,7 @@
     return {
       promptText,
       skippedCount,
-      fileCount: selectedFiles.length,
+      fileCount: files.length,
     };
   }
 
@@ -1256,7 +935,6 @@
     try {
       const payloadPromise = buildPromptPayload('Fetching');
 
-      // Invoke ClipboardItem synchronously in the tap handler so iOS Safari preserves gesture permission
       if (
         navigator.clipboard &&
         typeof navigator.clipboard.write === 'function' &&
@@ -1315,349 +993,14 @@
     }
   }
 
-  /* -------------------- XSS-Safe DOM Rendering -------------------- */
-
-  function updatePresetChipsUI() {
-    const buttons = dom.presetBar.querySelectorAll('.chip-preset');
-    buttons.forEach((btn) => {
-      const isActive = btn.dataset.preset === state.activePreset;
-      btn.classList.toggle('chip-active', isActive);
-    });
-  }
-
-  function createFileRowElement(file, showDirectorySubtitle) {
-    const row = document.createElement('div');
-    row.className = 'tree-row';
-    if (file.isIgnored) {
-      row.classList.add('tree-row-ignored');
-    }
-    row.setAttribute('role', 'treeitem');
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.className = 'tree-check';
-    checkbox.checked = state.selectedPaths.has(file.path);
-    checkbox.setAttribute('aria-label', `Select ${file.path}`);
-    checkbox.addEventListener('change', () => {
-      if (checkbox.checked) {
-        state.selectedPaths.add(file.path);
-      } else {
-        state.selectedPaths.delete(file.path);
-      }
-      state.activePreset = '';
-      state.activeFocus = '';
-      updateFocusCardsUI();
-      updatePresetChipsUI();
-      if (state.selectedOnly && !checkbox.checked) {
-        renderExplorer();
-      } else if (!state.searchQuery.trim() && !state.selectedOnly) {
-        syncFolderCheckboxes();
-      }
-      updateContextStats();
-    });
-
-    const openBtn = document.createElement('button');
-    openBtn.type = 'button';
-    openBtn.className = 'file-open-btn';
-    openBtn.addEventListener('click', () => {
-      openFileModal(file);
-    });
-
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'file-name';
-    nameSpan.textContent = file.name;
-    openBtn.appendChild(nameSpan);
-
-    if (showDirectorySubtitle && file.dir) {
-      const dirSpan = document.createElement('span');
-      dirSpan.className = 'file-dir';
-      dirSpan.textContent = file.dir;
-      openBtn.appendChild(dirSpan);
-    }
-
-    const rightMeta = document.createElement('div');
-    rightMeta.className = 'file-meta-right';
-    if (file.isBinary) {
-      const binBadge = document.createElement('span');
-      binBadge.className = 'badge-binary';
-      binBadge.textContent = 'BIN';
-      rightMeta.appendChild(binBadge);
-    }
-    const sizeSpan = document.createElement('span');
-    sizeSpan.textContent = formatBytes(file.size);
-    rightMeta.appendChild(sizeSpan);
-
-    row.appendChild(checkbox);
-    row.appendChild(openBtn);
-    row.appendChild(rightMeta);
-    return row;
-  }
-
-  function getSelectablePathsInDir(dirNode) {
-    return dirNode.allFilePaths.filter((path) => {
-      const f = state.fileByPath.get(path);
-      return f && !f.isBinary && !f.isIgnored;
-    });
-  }
-
-  function computeFolderSelectionState(dirNode) {
-    const selectable = getSelectablePathsInDir(dirNode);
-    const pathsToCount = selectable.length > 0 ? selectable : dirNode.allFilePaths;
-    let selectedCount = 0;
-    for (const p of pathsToCount) {
-      if (state.selectedPaths.has(p)) {
-        selectedCount += 1;
-      }
-    }
-    return {
-      totalCount: dirNode.allFilePaths.length,
-      selectedCount,
-      allChecked: pathsToCount.length > 0 && selectedCount === pathsToCount.length,
-      indeterminate: selectedCount > 0 && selectedCount < pathsToCount.length,
-    };
-  }
-
-  function createFolderNodeElement(dirNode) {
-    const container = document.createElement('div');
-    container.className = 'tree-folder';
-
-    const row = document.createElement('div');
-    row.className = 'tree-row';
-    if (IGNORED_DIRS.has(dirNode.name)) {
-      row.classList.add('tree-row-ignored');
-    }
-    row.setAttribute('role', 'treeitem');
-
-    const isExpanded = state.expandedDirs.has(dirNode.path);
-    row.setAttribute('aria-expanded', String(isExpanded));
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.className = 'tree-check';
-    checkbox.dataset.dirPath = dirNode.path;
-    checkbox.setAttribute('aria-label', `Select folder ${dirNode.path}`);
-
-    const folderStats = computeFolderSelectionState(dirNode);
-    checkbox.checked = folderStats.allChecked;
-    checkbox.indeterminate = folderStats.indeterminate;
-
-    checkbox.addEventListener('change', () => {
-      const selectable = getSelectablePathsInDir(dirNode);
-      const targets = selectable.length > 0 ? selectable : dirNode.allFilePaths;
-      if (checkbox.checked) {
-        for (const p of targets) {
-          state.selectedPaths.add(p);
-        }
-      } else {
-        for (const p of dirNode.allFilePaths) {
-          state.selectedPaths.delete(p);
-        }
-      }
-      state.activePreset = '';
-      state.activeFocus = '';
-      updateFocusCardsUI();
-      updatePresetChipsUI();
-      renderExplorer();
-      updateContextStats();
-    });
-
-    const toggleBtn = document.createElement('button');
-    toggleBtn.type = 'button';
-    toggleBtn.className = 'folder-toggle-btn';
-    toggleBtn.addEventListener('click', () => {
-      if (state.expandedDirs.has(dirNode.path)) {
-        state.expandedDirs.delete(dirNode.path);
-      } else {
-        state.expandedDirs.add(dirNode.path);
-      }
-      renderExplorer();
-    });
-
-    const caret = document.createElement('span');
-    caret.className = 'folder-caret';
-    caret.textContent = isExpanded ? '▾' : '▸';
-
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'folder-name';
-    nameSpan.textContent = `${dirNode.name}/`;
-
-    const countSpan = document.createElement('span');
-    countSpan.className = 'folder-count';
-    countSpan.dataset.dirCountPath = dirNode.path;
-    countSpan.textContent =
-      folderStats.selectedCount > 0
-        ? `${folderStats.selectedCount}/${folderStats.totalCount}`
-        : `${folderStats.totalCount}`;
-
-    toggleBtn.appendChild(caret);
-    toggleBtn.appendChild(nameSpan);
-    toggleBtn.appendChild(countSpan);
-
-    row.appendChild(checkbox);
-    row.appendChild(toggleBtn);
-    container.appendChild(row);
-
-    if (isExpanded) {
-      const childrenWrap = document.createElement('div');
-      childrenWrap.className = 'tree-children';
-      childrenWrap.setAttribute('role', 'group');
-
-      const childDirs = sortDirNodes(dirNode.dirs);
-      for (const childDir of childDirs) {
-        childrenWrap.appendChild(createFolderNodeElement(childDir));
-      }
-
-      const childFiles = dirNode.files.slice().sort((a, b) => a.name.localeCompare(b.name));
-      for (const childFile of childFiles) {
-        childrenWrap.appendChild(createFileRowElement(childFile, false));
-      }
-
-      container.appendChild(childrenWrap);
-    }
-
-    return container;
-  }
-
-  function syncFolderCheckboxes() {
-    if (!state.treeRoot) return;
-    const nodeByPath = new Map();
-
-    function indexNodes(node) {
-      if (node.path) nodeByPath.set(node.path, node);
-      for (const child of node.dirs.values()) {
-        indexNodes(child);
-      }
-    }
-    indexNodes(state.treeRoot);
-
-    const checkboxes = dom.fileTree.querySelectorAll('input.tree-check[data-dir-path]');
-    checkboxes.forEach((cb) => {
-      const node = nodeByPath.get(cb.dataset.dirPath);
-      if (!node) return;
-      const stats = computeFolderSelectionState(node);
-      cb.checked = stats.allChecked;
-      cb.indeterminate = stats.indeterminate;
-    });
-
-    const badges = dom.fileTree.querySelectorAll('.folder-count[data-dir-count-path]');
-    badges.forEach((badge) => {
-      const node = nodeByPath.get(badge.dataset.dirCountPath);
-      if (!node) return;
-      const stats = computeFolderSelectionState(node);
-      badge.textContent =
-        stats.selectedCount > 0
-          ? `${stats.selectedCount}/${stats.totalCount}`
-          : `${stats.totalCount}`;
-    });
-  }
-
-  function renderExplorer() {
-    dom.fileTree.replaceChildren();
-
-    if (!state.explorerExpanded) {
-      dom.visibleBulkBar.classList.add('hidden');
-      return;
-    }
-
-    if (!state.treeRoot || state.files.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'tree-empty';
-      empty.textContent = 'No files loaded.';
-      dom.fileTree.appendChild(empty);
-      dom.visibleBulkBar.classList.add('hidden');
-      return;
-    }
-
-    const isFilteredView = state.searchQuery.trim().length > 0 || state.selectedOnly;
-    dom.btnExpandAll.disabled = isFilteredView;
-    dom.btnCollapseAll.disabled = isFilteredView;
-
-    if (isFilteredView) {
-      const matches = getFilteredFiles();
-      dom.visibleBulkBar.classList.remove('hidden');
-      dom.visibleMatchCount.textContent = `${matches.length} matching file${matches.length === 1 ? '' : 's'}`;
-
-      if (matches.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'tree-empty';
-        empty.textContent = state.selectedOnly
-          ? 'No selected files match your current filter.'
-          : 'No files match that path filter.';
-        dom.fileTree.appendChild(empty);
-        return;
-      }
-
-      const frag = document.createDocumentFragment();
-      for (const file of matches) {
-        frag.appendChild(createFileRowElement(file, true));
-      }
-      dom.fileTree.appendChild(frag);
-      return;
-    }
-
-    dom.visibleBulkBar.classList.add('hidden');
-    const frag = document.createDocumentFragment();
-
-    const topDirs = sortDirNodes(state.treeRoot.dirs);
-    for (const dirNode of topDirs) {
-      frag.appendChild(createFolderNodeElement(dirNode));
-    }
-
-    const rootFiles = state.treeRoot.files.slice().sort((a, b) => a.name.localeCompare(b.name));
-    for (const file of rootFiles) {
-      frag.appendChild(createFileRowElement(file, false));
-    }
-
-    dom.fileTree.appendChild(frag);
-  }
-
-  /* -------------------- File Preview Modal -------------------- */
-
-  function updateModalSelectButton() {
-    const isSelected = state.selectedPaths.has(state.modalFilePath);
-    dom.btnModalToggleSelect.textContent = isSelected ? 'Selected ✓' : 'Select';
-    dom.btnModalToggleSelect.classList.toggle('btn-primary', isSelected);
-    dom.btnModalToggleSelect.classList.toggle('btn-secondary', !isSelected);
-  }
-
-  async function openFileModal(file) {
-    state.modalFilePath = file.path;
-    dom.fileModalPath.textContent = file.path;
-    dom.fileModalMeta.textContent = `${formatBytes(file.size)} · loading...`;
-    dom.fileModalContent.textContent = 'Fetching read-only file content from GitHub...';
-    updateModalSelectButton();
-    dom.fileModal.classList.remove('hidden');
-
-    try {
-      const blob = await fetchBlobText(file);
-      if (state.modalFilePath !== file.path) return;
-      if (blob.skippedReason) {
-        dom.fileModalMeta.textContent = `${formatBytes(file.size)} · ${blob.skippedReason}`;
-        dom.fileModalContent.textContent = `[Preview unavailable: ${blob.skippedReason}]`;
-      } else {
-        const lineCount = blob.text ? blob.text.split('\n').length : 0;
-        dom.fileModalMeta.textContent = `${formatBytes(file.size)} · ${formatNumber(lineCount)} lines`;
-        dom.fileModalContent.textContent = blob.text;
-      }
-    } catch (err) {
-      if (state.modalFilePath !== file.path) return;
-      dom.fileModalMeta.textContent = formatBytes(file.size);
-      dom.fileModalContent.textContent =
-        err instanceof Error ? `Error loading file: ${err.message}` : 'Error loading file.';
-    }
-  }
+  /* -------------------- Connection & App Lifecycle -------------------- */
 
   function closeModal(modalId) {
     const el = document.getElementById(modalId);
     if (el) {
       el.classList.add('hidden');
     }
-    if (modalId === 'file-modal') {
-      state.modalFilePath = '';
-    }
   }
-
-  /* -------------------- Connection & App Lifecycle -------------------- */
 
   function setBusy(busy, copyLabel) {
     state.isBusy = busy;
@@ -1711,39 +1054,24 @@
       state.commitSha = result.commitSha;
       state.truncated = result.truncated;
       state.files = result.files;
-      state.fileByPath = new Map(result.files.map((f) => [f.path, f]));
-      state.treeRoot = buildTreeHierarchy(result.files);
+      state.overviewFiles = selectSystemOverviewFiles(result.files);
       state.blobCache.clear();
-      state.expandedDirs.clear();
-
-      // Prune selected paths that no longer exist on this branch/refresh
-      for (const path of Array.from(state.selectedPaths)) {
-        if (!state.fileByPath.has(path)) {
-          state.selectedPaths.delete(path);
-        }
-      }
 
       const shortSha = result.commitSha ? result.commitSha.slice(0, 7) : '';
       dom.connectionBadge.textContent = `${owner}/${repo} · ${result.resolvedBranch}${shortSha ? ` @ ${shortSha}` : ''}`;
-      dom.repoFileCount.textContent = `${formatNumber(result.files.length)} files`;
       dom.truncatedWarning.classList.toggle('hidden', !result.truncated);
 
       dom.btnRefresh.classList.remove('hidden');
       dom.explorerWorkspace.classList.remove('hidden');
       dom.contextBar.classList.remove('hidden');
 
-      setConnectionPanelExpanded(false);
-      if (state.selectedPaths.size === 0) {
-        applyFocus('overview', { silent: true });
-      } else {
-        updateFocusCardsUI();
-        updateDetailModeUI();
-        if (state.explorerExpanded) {
-          renderExplorer();
-        }
-        updateContextStats();
+      if (!dom.inputQuestion.value.trim()) {
+        dom.inputQuestion.value = PROMPT_TEMPLATES.overview;
       }
-      showToast(`Loaded ${formatNumber(result.files.length)} files from ${owner}/${repo}.`);
+
+      setConnectionPanelExpanded(false);
+      updateContextStats();
+      showToast(`System Overview ready: ${state.overviewFiles.length} core files.`);
     } catch (err) {
       showConnectionError(err instanceof Error ? err.message : 'Failed to connect.');
       setConnectionPanelExpanded(true);
@@ -1760,19 +1088,8 @@
     state.commitSha = '';
     state.truncated = false;
     state.files = [];
-    state.fileByPath.clear();
-    state.treeRoot = null;
-    state.expandedDirs.clear();
-    state.selectedPaths.clear();
+    state.overviewFiles = [];
     state.blobCache.clear();
-    state.searchQuery = '';
-    state.selectedOnly = false;
-    state.detailMode = 'outline';
-    state.activeFocus = 'overview';
-    state.activePreset = '';
-    state.explorerExpanded = false;
-    state.lastTemplateText = '';
-    state.modalFilePath = '';
     state.lastBuiltPrompt = '';
 
     dom.inputOwner.value = '';
@@ -1781,25 +1098,15 @@
     dom.inputToken.value = '';
     dom.inputToken.type = 'password';
     dom.btnToggleToken.textContent = 'Show';
-    dom.inputSearch.value = '';
-    dom.btnClearSearch.classList.add('hidden');
-    dom.btnSelectedOnly.setAttribute('aria-pressed', 'false');
     dom.inputQuestion.value = '';
 
     dom.connectionBadge.textContent = 'Not connected';
-    dom.repoFileCount.textContent = '0 files';
     dom.btnRefresh.classList.add('hidden');
     dom.explorerWorkspace.classList.add('hidden');
     dom.contextBar.classList.add('hidden');
     dom.truncatedWarning.classList.add('hidden');
-    dom.fileTree.replaceChildren();
     showConnectionError('');
-    setExplorerExpanded(false);
-    updateFocusCardsUI();
-    updateDetailModeUI();
-    updatePresetChipsUI();
     setConnectionPanelExpanded(true);
-    closeModal('file-modal');
     closeModal('copy-modal');
     showToast('Credentials and session data cleared.');
   }
@@ -1844,111 +1151,9 @@
       resetAllCredentialsAndState();
     });
 
-    dom.focusGrid.addEventListener('click', (event) => {
-      const card = event.target.closest('button[data-focus]');
-      if (!card) return;
-      applyFocus(card.dataset.focus);
-    });
-
-    [dom.detailModeOutline, dom.detailModeFull].forEach((btn) => {
-      btn.addEventListener('click', () => {
-        setDetailMode(btn.dataset.detailMode);
-      });
-    });
-
-    dom.btnToggleExplorer.addEventListener('click', () => {
-      setExplorerExpanded(!state.explorerExpanded);
-    });
-
-    dom.presetBar.addEventListener('click', (event) => {
-      const btn = event.target.closest('button[data-preset]');
-      if (!btn) return;
-      applyPreset(btn.dataset.preset);
-    });
-
-    dom.inputSearch.addEventListener('input', () => {
-      state.searchQuery = dom.inputSearch.value;
-      dom.btnClearSearch.classList.toggle('hidden', state.searchQuery.length === 0);
-      renderExplorer();
-      updateContextStats();
-    });
-
-    dom.btnClearSearch.addEventListener('click', () => {
-      state.searchQuery = '';
-      dom.inputSearch.value = '';
-      dom.btnClearSearch.classList.add('hidden');
-      renderExplorer();
-      updateContextStats();
-    });
-
-    dom.btnSelectedOnly.addEventListener('click', () => {
-      state.selectedOnly = !state.selectedOnly;
-      dom.btnSelectedOnly.setAttribute('aria-pressed', String(state.selectedOnly));
-      renderExplorer();
-      updateContextStats();
-    });
-
-    dom.btnExpandAll.addEventListener('click', () => {
-      if (!state.treeRoot) return;
-      function collectDirs(node) {
-        for (const child of node.dirs.values()) {
-          state.expandedDirs.add(child.path);
-          collectDirs(child);
-        }
-      }
-      collectDirs(state.treeRoot);
-      renderExplorer();
-    });
-
-    dom.btnCollapseAll.addEventListener('click', () => {
-      state.expandedDirs.clear();
-      renderExplorer();
-    });
-
-    dom.btnSelectVisible.addEventListener('click', () => {
-      const matches = getFilteredFiles();
-      for (const f of matches) {
-        if (!f.isBinary) {
-          state.selectedPaths.add(f.path);
-        }
-      }
-      state.activePreset = '';
-      state.activeFocus = '';
-      updateFocusCardsUI();
-      updatePresetChipsUI();
-      renderExplorer();
-      updateContextStats();
-    });
-
-    dom.btnDeselectVisible.addEventListener('click', () => {
-      const matches = getFilteredFiles();
-      for (const f of matches) {
-        state.selectedPaths.delete(f.path);
-      }
-      state.activePreset = '';
-      state.activeFocus = '';
-      updateFocusCardsUI();
-      updatePresetChipsUI();
-      renderExplorer();
-      updateContextStats();
-    });
-
     dom.toggleIncludeTree.addEventListener('change', () => {
       state.includeTree = dom.toggleIncludeTree.checked;
-      dom.treeModeFull.disabled = !state.includeTree;
-      dom.treeModeFiltered.disabled = !state.includeTree;
       updateContextStats();
-    });
-
-    [dom.treeModeFull, dom.treeModeFiltered].forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.treeMode;
-        if (!mode || !state.includeTree) return;
-        state.treeMode = mode;
-        dom.treeModeFull.classList.toggle('active', mode === 'full');
-        dom.treeModeFiltered.classList.toggle('active', mode === 'filtered');
-        updateContextStats();
-      });
     });
 
     dom.templateBar.addEventListener('click', (event) => {
@@ -1957,21 +1162,16 @@
       const text = PROMPT_TEMPLATES[btn.dataset.template];
       if (!text) return;
       dom.inputQuestion.value = text;
-      state.lastTemplateText = text;
       updateContextStats();
       showToast('Template applied.');
     });
 
     dom.btnClearQuestion.addEventListener('click', () => {
       dom.inputQuestion.value = '';
-      state.lastTemplateText = '';
       updateContextStats();
     });
 
     dom.inputQuestion.addEventListener('input', () => {
-      if (dom.inputQuestion.value.trim() !== state.lastTemplateText) {
-        state.lastTemplateText = '';
-      }
       updateContextStats();
     });
 
@@ -1981,22 +1181,6 @@
 
     dom.btnCopyContext.addEventListener('click', () => {
       handleCopyContext();
-    });
-
-    dom.btnModalToggleSelect.addEventListener('click', () => {
-      if (!state.modalFilePath) return;
-      if (state.selectedPaths.has(state.modalFilePath)) {
-        state.selectedPaths.delete(state.modalFilePath);
-      } else {
-        state.selectedPaths.add(state.modalFilePath);
-      }
-      state.activePreset = '';
-      state.activeFocus = '';
-      updateFocusCardsUI();
-      updatePresetChipsUI();
-      updateModalSelectButton();
-      renderExplorer();
-      updateContextStats();
     });
 
     dom.btnCopyModalNow.addEventListener('click', async () => {
@@ -2022,7 +1206,6 @@
 
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
-        closeModal('file-modal');
         closeModal('copy-modal');
       }
     });
