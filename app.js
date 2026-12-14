@@ -36,17 +36,6 @@
     '.xlsx', '.xls', '.docx', '.pptx', '.parquet', '.feather', '.pkl', '.pickle',
   ]);
 
-  const PROMPT_TEMPLATES = {
-    overview:
-      'Review the end-to-end architecture across this repository (tree, registries, schemas, and module interfaces). Identify layer boundary leaks, tight coupling, domain-agnostic core vs. hardcoded demo assumptions, and recommend the top 3 highest-leverage structural improvements.',
-    database:
-      'Review how data storage, schemas, models, and operational state are structured across this repository. Identify risks around data integrity, migrations, source-of-truth boundaries (source facts vs. derived state), concurrency/scaling, and recommend concrete high-level improvements.',
-    feature:
-      'I am considering a new capability or improvement: [describe your idea here]. Based on the repository structure, registries, and module interfaces, where should it live, what schema/data-flow changes would be needed, and what architectural trade-offs or risks should I watch for?',
-    bottleneck:
-      'Analyze this architecture for unnecessary complexity, duplication, and operational bottlenecks. What can be simplified or consolidated while keeping calculations deterministic and maintainable?',
-  };
-
   const state = {
     config: {
       owner: '',
@@ -85,7 +74,6 @@
     overviewSummaryPill: document.getElementById('overview-summary-pill'),
     toggleIncludeTree: document.getElementById('toggle-include-tree'),
     treeScopeHint: document.getElementById('tree-scope-hint'),
-    templateBar: document.getElementById('template-bar'),
     inputQuestion: document.getElementById('input-question'),
     btnClearQuestion: document.getElementById('btn-clear-question'),
     contextBar: document.getElementById('context-bar'),
@@ -1065,10 +1053,6 @@
       dom.explorerWorkspace.classList.remove('hidden');
       dom.contextBar.classList.remove('hidden');
 
-      if (!dom.inputQuestion.value.trim()) {
-        dom.inputQuestion.value = PROMPT_TEMPLATES.overview;
-      }
-
       setConnectionPanelExpanded(false);
       updateContextStats();
       showToast(`System Overview ready: ${state.overviewFiles.length} core files.`);
@@ -1154,16 +1138,6 @@
     dom.toggleIncludeTree.addEventListener('change', () => {
       state.includeTree = dom.toggleIncludeTree.checked;
       updateContextStats();
-    });
-
-    dom.templateBar.addEventListener('click', (event) => {
-      const btn = event.target.closest('button[data-template]');
-      if (!btn) return;
-      const text = PROMPT_TEMPLATES[btn.dataset.template];
-      if (!text) return;
-      dom.inputQuestion.value = text;
-      updateContextStats();
-      showToast('Template applied.');
     });
 
     dom.btnClearQuestion.addEventListener('click', () => {

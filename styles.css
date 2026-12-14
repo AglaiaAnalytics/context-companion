@@ -431,33 +431,7 @@ button:focus-visible {
   color: var(--warn);
 }
 
-/* Chips & Switch */
-.chip-scroll {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 38px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-elevated);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.chip:hover {
-  background: var(--surface-hover);
-}
-
+/* Switch */
 .switch-label {
   display: inline-flex;
   align-items: center;
