@@ -50,12 +50,14 @@
     overviewFiles: [],
     blobCache: new Map(),
     includeTree: true,
+    overviewExpanded: false,
     isBusy: false,
     lastBuiltPrompt: '',
     toastTimer: null,
   };
 
   const dom = {
+    statusDot: document.getElementById('status-dot'),
     connectionBadge: document.getElementById('connection-badge'),
     btnRefresh: document.getElementById('btn-refresh'),
     btnToggleSettings: document.getElementById('btn-toggle-settings'),
@@ -72,6 +74,9 @@
     explorerWorkspace: document.getElementById('explorer-workspace'),
     truncatedWarning: document.getElementById('truncated-warning'),
     overviewSummaryPill: document.getElementById('overview-summary-pill'),
+    btnToggleOverview: document.getElementById('btn-toggle-overview'),
+    overviewToggleLabel: document.getElementById('overview-toggle-label'),
+    overviewBody: document.getElementById('overview-body'),
     toggleIncludeTree: document.getElementById('toggle-include-tree'),
     treeScopeHint: document.getElementById('tree-scope-hint'),
     inputQuestion: document.getElementById('input-question'),
@@ -1027,6 +1032,13 @@
     }
   }
 
+  function setOverviewExpanded(expanded) {
+    state.overviewExpanded = expanded;
+    dom.overviewBody.classList.toggle('hidden', !expanded);
+    dom.btnToggleOverview.setAttribute('aria-expanded', String(expanded));
+    dom.overviewToggleLabel.textContent = expanded ? 'Hide ▴' : 'Details ▾';
+  }
+
   async function connectAndLoad(owner, repo, branchInput, token) {
     if (state.isBusy) return;
     showConnectionError('');
@@ -1046,6 +1058,7 @@
       state.blobCache.clear();
 
       const shortSha = result.commitSha ? result.commitSha.slice(0, 7) : '';
+      dom.statusDot.classList.add('status-dot-live');
       dom.connectionBadge.textContent = `${owner}/${repo} · ${result.resolvedBranch}${shortSha ? ` @ ${shortSha}` : ''}`;
       dom.truncatedWarning.classList.toggle('hidden', !result.truncated);
 
@@ -1084,12 +1097,14 @@
     dom.btnToggleToken.textContent = 'Show';
     dom.inputQuestion.value = '';
 
+    dom.statusDot.classList.remove('status-dot-live');
     dom.connectionBadge.textContent = 'Not connected';
     dom.btnRefresh.classList.add('hidden');
     dom.explorerWorkspace.classList.add('hidden');
     dom.contextBar.classList.add('hidden');
     dom.truncatedWarning.classList.add('hidden');
     showConnectionError('');
+    setOverviewExpanded(false);
     setConnectionPanelExpanded(true);
     closeModal('copy-modal');
     showToast('Credentials and session data cleared.');
@@ -1133,6 +1148,10 @@
 
     dom.btnReset.addEventListener('click', () => {
       resetAllCredentialsAndState();
+    });
+
+    dom.btnToggleOverview.addEventListener('click', () => {
+      setOverviewExpanded(!state.overviewExpanded);
     });
 
     dom.toggleIncludeTree.addEventListener('change', () => {

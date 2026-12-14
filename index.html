@@ -8,8 +8,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Context">
-  <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#06070a" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)">
   <title>Context Companion</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
@@ -23,7 +23,10 @@
         <img src="icon-192.png?v=2" alt="" class="brand-icon" width="32" height="32">
         <div class="brand-text">
           <h1 class="app-title">Context Companion</h1>
-          <p id="connection-badge" class="connection-badge">Not connected</p>
+          <div class="connection-status-line">
+            <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+            <p id="connection-badge" class="connection-badge">Not connected</p>
+          </div>
         </div>
       </div>
       <div class="header-actions">
@@ -128,31 +131,12 @@
       </form>
     </section>
 
-    <section id="explorer-workspace" class="workspace hidden" aria-label="System Overview Workspace">
+    <section id="explorer-workspace" class="workspace hidden" aria-label="Architecture Question Workspace">
       <div id="truncated-warning" class="alert alert-warn hidden" role="status">
         GitHub returned a truncated tree because this repository is very large. Some deep paths may be omitted.
       </div>
 
-      <section class="card" aria-labelledby="overview-heading">
-        <div class="card-header">
-          <h2 id="overview-heading" class="card-title">System Overview</h2>
-          <span id="overview-summary-pill" class="pill pill-accent">0 files · Outline</span>
-        </div>
-
-        <p class="overview-desc">
-          Full repository tree, YAML &amp; SQL schemas, and Python architectural outlines (imports, models, routes &amp; signatures).
-        </p>
-
-        <div class="overview-row">
-          <label class="switch-label" for="toggle-include-tree">
-            <input id="toggle-include-tree" type="checkbox" checked>
-            <span>Include Repository Tree</span>
-          </label>
-          <span id="tree-scope-hint" class="label-muted">0 paths</span>
-        </div>
-      </section>
-
-      <section class="card" aria-labelledby="prompt-heading">
+      <section class="card card-hero" aria-labelledby="prompt-heading">
         <div class="card-header">
           <h2 id="prompt-heading" class="card-title">Your Question</h2>
           <button id="btn-clear-question" type="button" class="btn btn-ghost btn-xs">Clear</button>
@@ -162,9 +146,39 @@
           <label for="input-question" class="sr-only">Your architecture question</label>
           <textarea
             id="input-question"
-            rows="5"
-            placeholder="Type your architectural question to paste into Gemini..."
+            rows="7"
+            placeholder="Ask an architectural question to paste into Gemini..."
           ></textarea>
+        </div>
+      </section>
+
+      <section class="card card-compact" aria-labelledby="overview-heading">
+        <button
+          id="btn-toggle-overview"
+          type="button"
+          class="collapse-trigger"
+          aria-expanded="false"
+          aria-controls="overview-body"
+        >
+          <span class="collapse-title-group">
+            <span id="overview-heading" class="card-title">System Overview</span>
+            <span id="overview-summary-pill" class="pill pill-accent">0 files · Outline</span>
+          </span>
+          <span id="overview-toggle-label" class="collapse-label">Details ▾</span>
+        </button>
+
+        <div id="overview-body" class="collapse-body hidden">
+          <p class="overview-desc">
+            Full repository tree, YAML &amp; SQL schemas, and Python architectural outlines (imports, models, routes &amp; signatures).
+          </p>
+
+          <div class="overview-row">
+            <label class="switch-label" for="toggle-include-tree">
+              <input id="toggle-include-tree" type="checkbox" checked>
+              <span>Include Repository Tree</span>
+            </label>
+            <span id="tree-scope-hint" class="label-muted">0 paths</span>
+          </div>
         </div>
       </section>
     </section>
